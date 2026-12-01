@@ -29,7 +29,7 @@ const createPayment = asyncHandler(async (req, res) => {
     createdBy: staffId,
     referenceId: payment._id,
     referenceType: 'Payment',
-    actionUrl: `/fees/payments`
+    actionUrl: `/fees-management?tab=payments-history`
   });
 
   // Enqueue receipt notification / email job via BullMQ

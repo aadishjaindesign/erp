@@ -113,49 +113,49 @@ const DatePicker = ({
     }
   };
 
-  const openCalendar = () => {
-    if (hiddenInputRef.current) {
-      try {
-        if (typeof hiddenInputRef.current.showPicker === 'function') {
-          hiddenInputRef.current.showPicker();
-        } else {
-          hiddenInputRef.current.focus();
-        }
-      } catch (err) {
-        hiddenInputRef.current.focus();
-      }
+  // Desktop browsers (Chrome/Edge) need showPicker() to open the calendar on click.
+  // On phones the tap lands directly on the native date input, which opens the system picker.
+  const openCalendar = (e) => {
+    const input = e?.currentTarget || hiddenInputRef.current;
+    if (!input) return;
+    try {
+      if (typeof input.showPicker === 'function') input.showPicker();
+    } catch {
+      // Not allowed/supported (e.g. iOS) — the native tap already opens the picker
     }
   };
+
+  const isoValue = toIsoFormat(value);
 
   return (
     <div className={`space-y-1.5 ${className}`}>
       {label && <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wide">{label}</label>}
       <div className="relative flex items-center">
-        <button
-          type="button"
-          onClick={openCalendar}
-          className="absolute inset-y-0 left-0 pl-3 flex items-center text-slate-400 hover:text-amber-500 transition-colors bg-transparent border-0 cursor-pointer outline-none z-10"
-          title="Open Calendar"
-        >
-          <Calendar size={15} />
-        </button>
         <input
           type="text"
+          inputMode="numeric"
           value={displayText}
           onChange={handleTextChange}
           placeholder={placeholder}
-          className="w-full pl-9 pr-4 py-2 border border-[#DEDCD8] bg-white rounded-xl text-xs font-semibold text-slate-700 outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-300 transition-all font-mono"
+          className="w-full pl-11 pr-4 py-2 border border-[#DEDCD8] bg-white rounded-xl text-xs font-semibold text-slate-700 outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-300 transition-all font-mono"
           {...props}
         />
-        {/* Hidden native date input to show calendar dialog */}
-        <input
-          ref={hiddenInputRef}
-          type="date"
-          value={toIsoFormat(value)}
-          onChange={handleCalendarPickerChange}
-          className="absolute inset-0 opacity-0 pointer-events-none w-full h-full -z-10"
-          tabIndex={-1}
-        />
+        {/* Calendar trigger: a transparent native date input sits exactly over the icon,
+            so a tap/click on the icon opens the real calendar on every device */}
+        <div className="absolute inset-y-0 left-0 w-10 flex items-center justify-center z-10 group">
+          <Calendar size={15} className="text-slate-400 group-hover:text-amber-500 transition-colors pointer-events-none" />
+          <input
+            ref={hiddenInputRef}
+            type="date"
+            value={/^\d{4}-\d{2}-\d{2}$/.test(isoValue) ? isoValue : ''}
+            onChange={handleCalendarPickerChange}
+            onClick={openCalendar}
+            disabled={props.disabled}
+            aria-label="Open calendar"
+            title="Open Calendar"
+            className="date-picker-overlay absolute inset-0 w-full h-full opacity-0 cursor-pointer appearance-none bg-transparent border-0 p-0 m-0"
+          />
+        </div>
       </div>
     </div>
   );

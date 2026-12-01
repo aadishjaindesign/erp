@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { useNavigate, Link } from 'react-router-dom';
 import { ROUTES } from '../constants/Routes';
 import { feesApi } from '../api/feesApi';
+import { getNotificationLink, notifyNotificationsChanged, NOTIFICATIONS_CHANGED_EVENT } from '../utils/notificationLinks';
 
 const Navbar = () => {
   const { user, logout } = useAuth();
@@ -58,7 +59,9 @@ const Navbar = () => {
   const handleMarkAllRead = async () => {
     try {
       await feesApi.markAllNotificationsRead();
+      lastFetchTimeRef.current = 0;
       fetchNotifications(true);
+      notifyNotificationsChanged();
     } catch (err) {
       console.error('Failed to mark all notifications read:', err);
     }
@@ -70,11 +73,10 @@ const Navbar = () => {
         await feesApi.markNotificationRead(n._id);
       }
       setShowNotifications(false);
+      lastFetchTimeRef.current = 0;
       fetchNotifications(true);
-      
-      if (n.actionUrl) {
-        navigate(n.actionUrl);
-      }
+      notifyNotificationsChanged();
+      navigate(getNotificationLink(n));
     } catch (err) {
       console.error('Error on notification click:', err);
     }
@@ -97,10 +99,18 @@ const Navbar = () => {
     window.addEventListener('focus', onVisibilityChange);
     document.addEventListener('visibilitychange', onVisibilityChange);
 
+    // Refresh the bell immediately when an alert is opened/read anywhere in the portal
+    const onNotificationsChanged = () => {
+      lastFetchTimeRef.current = 0;
+      fetchNotifications(true);
+    };
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotificationsChanged);
+
     return () => {
       clearInterval(interval);
       window.removeEventListener('focus', onVisibilityChange);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onNotificationsChanged);
     };
   }, []);
 

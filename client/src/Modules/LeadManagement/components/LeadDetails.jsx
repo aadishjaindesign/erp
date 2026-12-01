@@ -225,9 +225,9 @@ export default function LeadDetails({ lead, onClose, onUpdateStatus, onDeleteLea
     <div className="space-y-6 font-sans">
       
       {/* HEADER ROW */}
-      <div className="flex items-center justify-between border-b border-[#EBEAE6] pb-4">
-        <div className="flex items-center gap-3">
-          <div className="bg-[#FFF5F5] text-[#E31C1C] font-black text-xs px-3 py-1.5 rounded-xl border border-[#FCD4D4]">
+      <div className="flex items-center justify-between gap-3 border-b border-[#EBEAE6] pb-4">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="shrink-0 whitespace-nowrap bg-[#FFF5F5] text-[#E31C1C] font-black text-xs px-3 py-1.5 rounded-xl border border-[#FCD4D4]">
             {getShortId(lead)}
           </div>
           <div>
@@ -245,7 +245,7 @@ export default function LeadDetails({ lead, onClose, onUpdateStatus, onDeleteLea
         </div>
 
         {/* Delete & Close buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           <button 
             onClick={() => {
               if (window.confirm(`Are you sure you want to delete lead ${lead.name}?`)) {

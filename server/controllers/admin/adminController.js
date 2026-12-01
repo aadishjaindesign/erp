@@ -100,7 +100,7 @@ exports.rejectEmployee = async (req, res, next) => {
 // @access  Private (Admin only)
 exports.getActiveEmployees = async (req, res, next) => {
   try {
-    const employees = await Employee.find({ status: { $ne: 'pending' } });
+    const employees = await Employee.find({ status: { $ne: 'pending' } }).lean();
     return res.status(200).json({ success: true, employees });
   } catch (err) {
     next(err);

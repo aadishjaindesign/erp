@@ -99,7 +99,8 @@ export const useLeadFilters = (leads, staffSummary) => {
       })
       .sort((a, b) => {
         if (sortBy === 'newest') {
-          return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+          // Recently created or recently updated leads come first
+          return new Date(b.updatedAt || b.createdAt).getTime() - new Date(a.updatedAt || a.createdAt).getTime();
         }
         if (sortBy === 'oldest') {
           return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();

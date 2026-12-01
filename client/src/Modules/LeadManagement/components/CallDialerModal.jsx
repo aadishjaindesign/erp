@@ -23,7 +23,7 @@ export default function CallDialerModal({ lead, onClose, onFinish }) {
 
   return (
     <div className="fixed inset-0 bg-[#0B0A09]/90 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in font-sans">
-      <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-sm p-8 shadow-2xl relative flex flex-col items-center text-center space-y-6">
+      <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-sm p-6 sm:p-8 shadow-2xl relative flex flex-col items-center text-center space-y-6 max-h-[90vh] overflow-y-auto">
         
         {/* Top Badges */}
         <div className="flex items-center justify-between w-full text-[10px] font-bold tracking-wider uppercase text-slate-400">

@@ -1,8 +1,8 @@
 import axiosInstance from './axios';
 
 export const adminAttendanceApi = {
-  getPendingApprovals: async () => {
-    const { data } = await axiosInstance.get('/admin/employees/pending');
+  getPendingApprovals: async (opts = {}) => {
+    const { data } = await axiosInstance.get('/admin/employees/pending', { skipCache: Boolean(opts.fresh) });
     return data;
   },
 
@@ -43,8 +43,8 @@ export const adminAttendanceApi = {
     return data;
   },
 
-  getAllLeaves: async () => {
-    const { data } = await axiosInstance.get('/admin/leaves');
+  getAllLeaves: async (opts = {}) => {
+    const { data } = await axiosInstance.get('/admin/leaves', { skipCache: Boolean(opts.fresh) });
     return data;
   },
 

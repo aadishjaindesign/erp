@@ -1,330 +1,931 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  User, Send, RotateCcw, Save, Search,
-  Phone, CalendarDays, BookOpen, Users, Filter
+  ArrowLeft, ArrowRight, Check, Phone, Mail, MapPin, BookOpen, Search,
+  TriangleAlert, RotateCcw, Save, UserPlus, List, GraduationCap,
+  Users, Megaphone, DoorOpen, Ellipsis
 } from 'lucide-react';
 import { formatDate } from '../../../utils/dateUtils';
 import DatePicker from '../../FeesManagement/components/DatePicker';
+import { COURSES } from '../../../constants/Courses';
+import { GoogleLogo, InstagramLogo, YouTubeLogo, FacebookLogo, ChatGPTLogo } from './SourceLogos';
 
-const PREDEFINED_COURSES = [
-  'Digital Marketing', 'Graphic Designing', 'Video Editing', 'Web Development', 'UI/UX Design',
-  'Blender', 'Tally with GST', 'Power BI', 'Artificial Intelligence', 'Advance Excel',
-  'VBA Programming', 'AutoCAD', '3DS Max', 'SolidWorks', 'Interior Designing',
-  'Revit Architecture', 'SketchUp', 'Architecture Designing', 'V-Ray', 'Mechanical CADD',
-  'ArtCAM', 'C Language', 'C++', 'Python', 'Programming', 'Android Development',
-  'RS-CIT', 'PGDCA', 'CCC', 'COPA',
-];
+/*
+ * New offline lead, in the same order as the Lead Desk flow:
+ *   Step 1  How did the student hear about us? (reference source tiles)
+ *   Step 2  Lead details
+ *   Then    "Lead saved" with: add another lead · view all leads · enroll now
+ * Editing a saved lead opens directly on step 2.
+ */
 
+// Step 1 boxes. `value` is what gets stored on the lead (existing values such as Google / Walk-In are unchanged).
+// Bento layout: this order plus each box's span fills the grid with no gaps.
+//   desktop (5 cols)  Google  Google  Instagram  ChatGPT   Walk-in
+//                     Google  Google  Instagram  YouTube   Walk-in
+//                     Friend  Friend  Facebook   Off. Ads  Other
+//   phone (2 cols)    Google+Google · Instagram+ChatGPT · Instagram+Walk-in · YouTube+Walk-in ·
+//                     Friend+Friend · Facebook+Off. Ads · Other+Other
 const LEAD_SOURCES = [
-  'Website', 'YouTube', 'Instagram', 'Google', 'Walk-In', 'Friend / Referral', 'Other'
+  {
+    value: 'Google', label: 'Google', hint: 'Search or Maps', Logo: GoogleLogo,
+    span: 'col-span-2 lg:row-span-2', hero: true, surface: 'bg-[#EEF3FD]',
+  },
+  {
+    value: 'Instagram', label: 'Instagram', hint: 'Reels, posts, DMs', Logo: InstagramLogo,
+    span: 'row-span-2', dark: true,
+    style: { backgroundImage: 'linear-gradient(200deg, #FEDA77 0%, #F58529 22%, #DD2A7B 50%, #8134AF 76%, #515BD4 100%)' },
+  },
+  { value: 'ChatGPT', label: 'ChatGPT', hint: 'AI assistant suggested us', Logo: ChatGPTLogo, dark: true, surface: 'bg-[#0D0D0D]' },
+  {
+    value: 'Walk-In', label: 'Walk-in', hint: 'Saw the institute', Icon: DoorOpen, accent: '#E31C1C',
+    span: 'row-span-2', dark: true, surface: 'bg-[#E31C1C]', watermark: true,
+  },
+  { value: 'YouTube', label: 'YouTube', hint: 'Videos and Shorts', Logo: YouTubeLogo, surface: 'bg-[#FFF0F0]' },
+  {
+    value: 'Friend / Referral', label: 'Friend / Referral', hint: 'Word of mouth', Icon: Users, accent: '#047857',
+    span: 'col-span-2', dark: true, surface: 'bg-[#047857]', watermark: true,
+  },
+  { value: 'Facebook', label: 'Facebook', hint: 'Page or ads', Logo: FacebookLogo, surface: 'bg-[#EDF3FF]' },
+  {
+    value: 'Offline Ads', label: 'Offline Ads', hint: 'Newspaper, banner, pamphlet', Icon: Megaphone, accent: '#6D28D9',
+    surface: 'bg-[#F3EEFF]',
+  },
+  {
+    value: 'Other', label: 'Other', hint: 'Anything else', Icon: Ellipsis, accent: '#A16207',
+    span: 'col-span-2 lg:col-span-1', surface: 'bg-[#FDF4E3]',
+  },
 ];
 
-const LEAD_TYPES = [
-  { label: 'Cold', color: 'bg-yellow-100 text-yellow-700 border-yellow-200 hover:bg-yellow-200' },
-  { label: 'Warm', color: 'bg-orange-100 text-orange-700 border-orange-200 hover:bg-orange-200' },
-  { label: 'Hot', color: 'bg-red-100 text-red-700 border-red-200 hover:bg-red-200' },
-  { label: 'Sale', color: 'bg-green-100 text-green-700 border-green-200 hover:bg-green-200' }
-];
-
-const COUNSELLORS = [
-  'Khushi Soni',
-];
-
-const EMPTY_FORM = {
-  name: '',
-  contact: '',
-  source: 'Walk-In',
-  course: '',
-  counsellor: 'Khushi Soni',
-  date: new Date().toISOString().slice(0, 10),
-  alternateContact: '',
-  remarks: '',
+// Extra question for some sources, saved as `sourceDetail`
+const SOURCE_DETAIL = {
+  'Friend / Referral': { label: "Referred by (friend's name)", placeholder: 'e.g. Rohit Sharma, ex-student' },
+  'Offline Ads': {
+    label: 'Which advertisement?',
+    options: ['Newspaper', 'Hoarding / Banner', 'Pamphlet / Flyer', 'Radio', 'Seminar / Workshop', 'College visit'],
+  },
+  Other: { label: 'Please specify', placeholder: 'Where did they hear about us?' },
 };
 
-export default function OfflineLeadForm({ onSubmit, editingLead, onCancel }) {
-  const [form, setForm] = useState(() => {
-    if (editingLead) {
-      return {
-        name: editingLead.name || '',
-        contact: editingLead.contact || '',
-        source: editingLead.source || 'Walk-In',
-        course: editingLead.course || '',
-        counsellor: editingLead.counsellor || 'Khushi Soni',
-        date: editingLead.date || new Date().toISOString().slice(0, 10),
-        leadType: editingLead.leadType || 'Cold',
-        alternateContact: editingLead.alternateContact || '',
-        remarks: editingLead.remarks || '',
-      };
-    }
-    return { ...EMPTY_FORM };
-  });
+const LEAD_TYPES = [
+  { value: 'Hot', hint: 'Ready to join this week', on: 'border-red-500 bg-red-50', dot: 'bg-red-500' },
+  { value: 'Warm', hint: 'Interested, still comparing', on: 'border-orange-500 bg-orange-50', dot: 'bg-orange-500' },
+  { value: 'Cold', hint: 'Just enquiring', on: 'border-yellow-500 bg-yellow-50', dot: 'bg-yellow-400' },
+];
+// "Sale" is set when the admission is done, so it is only offered while editing
+const SALE_TYPE = { value: 'Sale', hint: 'Admission done', on: 'border-green-500 bg-green-50', dot: 'bg-green-500' };
 
-  const [courseSearch, setCourseSearch] = useState('');
-  const [showCourseDropdown, setShowCourseDropdown] = useState(false);
+const COUNSELLORS = ['Khushi Soni'];
+const DEFAULT_COUNSELLOR = COUNSELLORS[0];
+const DRAFT_KEY = 'erp_offline_lead_draft';
 
-  const set = (key, val) => setForm(f => ({ ...f, [key]: val }));
+const pad2 = (n) => String(n).padStart(2, '0');
+const toYMD = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+const todayYMD = () => toYMD(new Date());
+const addDays = (ymd, days) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return toYMD(new Date(y, m - 1, d + days));
+};
+const showDay = (ymd) => (/^\d{4}-\d{2}-\d{2}$/.test(ymd) ? ymd.split('-').reverse().join('/') : formatDate(ymd));
 
-  const filteredCourses = PREDEFINED_COURSES.filter(c =>
-    c.toLowerCase().includes((form.course || courseSearch).toLowerCase())
+// "+91 98765 43210" or "09876543210" -> "9876543210"
+const cleanPhone = (p) => String(p || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+const isMobile = (p) => /^[6-9]\d{9}$/.test(p);
+const isEmail = (e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
+const isAdmitted = (l) => l.leadType === 'Sale' || String(l.status || '').toLowerCase() === 'converted';
+
+const freshDraft = () => {
+  const today = todayYMD();
+  return {
+    source: '', sourceDetail: '',
+    name: '', contact: '', alternateContact: '', email: '', area: '',
+    course: '', leadType: '', counsellor: DEFAULT_COUNSELLOR,
+    date: today, followUpDate: addDays(today, 2), remarks: '',
+  };
+};
+
+const fromLead = (lead) => ({
+  ...freshDraft(),
+  source: lead.source || '',
+  sourceDetail: lead.sourceDetail || '',
+  name: lead.name || '',
+  contact: lead.contact || '',
+  alternateContact: lead.alternateContact || '',
+  email: lead.email || '',
+  area: lead.area || '',
+  course: lead.course || '',
+  leadType: lead.leadType || 'Cold',
+  counsellor: lead.counsellor || DEFAULT_COUNSELLOR,
+  date: lead.date || todayYMD(),
+  followUpDate: lead.followUpDate || '',
+  remarks: lead.remarks || '',
+});
+
+// A half-filled new lead is kept while the counsellor switches tabs (same browser tab, same day)
+const readDraft = () => {
+  try {
+    const d = JSON.parse(sessionStorage.getItem(DRAFT_KEY) || 'null');
+    if (!d || d.day !== todayYMD() || !d.form) return null;
+    const base = freshDraft();
+    const form = Object.fromEntries(
+      Object.keys(base).map((k) => [k, typeof d.form[k] === 'string' ? d.form[k] : base[k]])
+    );
+    return { form, step: d.step === 2 && form.source ? 2 : 1 };
+  } catch {
+    return null; // unreadable draft: start fresh
+  }
+};
+const writeDraft = (form, step) => {
+  try {
+    sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ day: todayYMD(), form, step }));
+  } catch {
+    // storage blocked or full: the form still works, it just won't survive a tab switch
+  }
+};
+const clearDraft = () => {
+  try {
+    sessionStorage.removeItem(DRAFT_KEY);
+  } catch {
+    // storage blocked: nothing to clear
+  }
+};
+
+const validate = (f) => {
+  const missing = [];
+  const notes = [];
+  const fields = [];
+  if (!f.name.trim()) { missing.push('name'); fields.push('name'); }
+  if (!isMobile(cleanPhone(f.contact))) { missing.push('a valid 10-digit mobile number'); fields.push('contact'); }
+  if (!f.course.trim()) { missing.push('course interest'); fields.push('course'); }
+  if (!f.leadType) { missing.push('lead type (Hot, Warm or Cold)'); fields.push('leadType'); }
+  if (f.email.trim() && !isEmail(f.email.trim())) { notes.push('Check the email address.'); fields.push('email'); }
+  if (f.date && f.date > todayYMD()) { notes.push("Enquiry date can't be in the future."); fields.push('date'); }
+  if (f.date && f.followUpDate && f.followUpDate < f.date) {
+    notes.push("Next follow-up can't be before the enquiry date.");
+    fields.push('followUpDate');
+  }
+  return {
+    message: [missing.length ? `Please add ${missing.join(', ')}.` : '', ...notes].filter(Boolean).join(' '),
+    fields,
+  };
+};
+
+// What the Admission Form needs when "Enroll now" is clicked
+const enrollPayload = (l) => ({
+  name: l.name,
+  phone: l.contact,
+  alternatePhone: l.alternateContact,
+  email: l.email,
+  area: l.area,
+  course: l.course,
+  source: l.source,
+  sourceDetail: l.sourceDetail,
+});
+
+const labelCls = 'block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5';
+const inputCls = (invalid = false, pad = 'px-4') =>
+  `w-full ${pad} py-2.5 border rounded-xl text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:border-[#E31C1C] focus:ring-1 focus:ring-[#E31C1C]/20 transition-all ${
+    invalid ? 'bg-rose-50/60 border-[#E31C1C]' : 'bg-[#FAFAF9] border-[#E3E1DC]'
+  }`;
+const primaryBtn = 'inline-flex items-center justify-center gap-2 bg-[#E31C1C] hover:bg-[#c01919] text-white text-xs font-black px-6 py-2.5 rounded-xl transition-colors shadow-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed';
+const ghostBtn = 'inline-flex items-center justify-center gap-2 bg-white border border-[#E3E1DC] text-xs font-black text-slate-700 px-5 py-2.5 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer';
+const stickyBar = 'sticky bottom-0 z-10 mt-5 bg-white border-t border-[#E3E1DC] py-3 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3';
+
+function Field({ id, label, required = false, optional = false, className = '', children }) {
+  return (
+    <div className={className}>
+      <label htmlFor={id} className={labelCls}>
+        {label}
+        {required && <span className="text-[#E31C1C]"> *</span>}
+        {optional && <span className="ml-1 normal-case tracking-normal font-semibold text-slate-400">(optional)</span>}
+      </label>
+      {children}
+    </div>
   );
+}
 
-  const handleReset = () => {
-    setForm({ ...EMPTY_FORM });
-    setCourseSearch('');
+function StepPills({ step }) {
+  return (
+    <ol className="flex flex-wrap items-center gap-2 mb-4">
+      {['Reference source', 'Lead details'].map((label, i) => {
+        const n = i + 1;
+        const state = step === n ? 'on' : step > n ? 'done' : 'todo';
+        return (
+          <li
+            key={label}
+            aria-current={state === 'on' ? 'step' : undefined}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-[11px] font-black uppercase tracking-wider ${
+              state === 'on'
+                ? 'bg-slate-800 border-slate-800 text-white'
+                : state === 'done'
+                  ? 'bg-white border-emerald-300 text-emerald-700'
+                  : 'bg-white border-[#E8E6E1] text-slate-400'
+            }`}
+          >
+            {n} · {label}
+            {state === 'done' && (
+              <>
+                <Check size={12} strokeWidth={3} aria-hidden="true" />
+                <span className="sr-only">(done)</span>
+              </>
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+// Real logo where the source has one, otherwise an icon in the source's colour
+function SourceMark({ source, className }) {
+  if (source.Logo) return <source.Logo className={className} />;
+  const Icon = source.Icon;
+  return <Icon className={className} style={{ color: source.accent }} strokeWidth={2.25} aria-hidden="true" />;
+}
+
+// One box of the step 1 bento grid
+function SourceTile({ source, selected, onPick, tileRef }) {
+  const { label, hint, span = '', hero = false, dark = false, surface = '', style, watermark = false } = source;
+  const Icon = source.Icon;
+  return (
+    <button
+      ref={tileRef}
+      type="button"
+      aria-pressed={selected}
+      onClick={onPick}
+      className={`group block rounded-2xl text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-slate-900 ${span}`}
+    >
+      {/* Only this inner box lifts on hover (smoothly); the button stays put, so the hover never flickers at the edge */}
+      <span
+        style={style}
+        className={`relative h-full overflow-hidden rounded-2xl flex flex-col justify-between gap-1.5 lg:gap-2 p-3 lg:p-4 transition-[translate,box-shadow] duration-300 ease-out group-hover:-translate-y-1 group-hover:shadow-lg motion-reduce:transition-none motion-reduce:group-hover:translate-y-0 ${surface} ${
+          selected ? 'ring-[3px] ring-[#E31C1C] ring-offset-2 shadow-lg' : 'shadow-sm'
+        }`}
+      >
+        {hero && (
+          <span aria-hidden="true" className="pointer-events-none absolute -right-6 -bottom-10 w-40 h-40 lg:-right-10 lg:-bottom-14 lg:w-64 lg:h-64 opacity-[0.12]">
+            <SourceMark source={source} className="w-full h-full" />
+          </span>
+        )}
+        {watermark && Icon && (
+          <Icon
+            aria-hidden="true"
+            strokeWidth={1.5}
+            className="pointer-events-none absolute -right-5 top-1/2 -translate-y-1/2 w-28 h-28 lg:w-32 lg:h-32 text-white/15"
+          />
+        )}
+
+        <span className={`relative flex items-center justify-center rounded-xl bg-white shadow-sm shrink-0 ${hero ? 'w-10 h-10 p-2 lg:w-14 lg:h-14 lg:p-3' : 'w-8 h-8 p-1.5 lg:w-9 lg:h-9 lg:p-2'}`}>
+          <SourceMark source={source} className="w-full h-full" />
+        </span>
+
+        <span className="relative min-w-0">
+          <span className={`block font-black leading-tight ${hero ? 'text-lg lg:text-3xl' : 'text-sm lg:text-[15px]'} ${dark ? 'text-white' : 'text-slate-900'}`}>
+            {label}
+          </span>
+          <span className={`block mt-0.5 font-semibold leading-snug text-balance ${hero ? 'text-xs lg:text-sm' : 'text-[11px] lg:text-xs'} ${dark ? 'text-white/85' : 'text-slate-600'}`}>
+            {hint}
+          </span>
+        </span>
+
+        {selected && (
+          <span aria-hidden="true" className="absolute top-3 right-3 w-6 h-6 rounded-full bg-white text-[#E31C1C] shadow-md flex items-center justify-center">
+            <Check size={14} strokeWidth={3} />
+          </span>
+        )}
+      </span>
+    </button>
+  );
+}
+
+// Pick from the institute's course list, or type a course that isn't listed
+function CourseCombobox({ id, value, onChange, invalid }) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const listRef = useRef(null);
+  const listId = `${id}-options`;
+
+  const q = value.trim().toLowerCase();
+  const exact = COURSES.some((c) => c.toLowerCase() === q);
+  // "tal" should offer Tally before Digi-tal Marketing: name starts with it, then a word does, then anywhere
+  const rank = (c) => {
+    const lc = c.toLowerCase();
+    if (lc.startsWith(q)) return 0;
+    return lc.split(/[^a-z0-9+#]+/).some((w) => w.startsWith(q)) ? 1 : 2;
+  };
+  const options = !q || exact
+    ? COURSES
+    : COURSES.filter((c) => c.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
+  const showList = open && options.length > 0;
+
+  // Keep the highlighted option visible inside the list (without scrolling the page)
+  useEffect(() => {
+    const list = listRef.current;
+    const item = list?.children[active];
+    if (!showList || !item) return;
+    if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop;
+    else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
+    }
+  }, [active, showList]);
+
+  const openList = () => {
+    setOpen(true);
+    setActive(options.indexOf(value));
   };
 
-  const handleSubmit = () => {
-    if (!form.name.trim() || !form.contact.trim()) return;
-    onSubmit({
-      name: form.name.trim(),
-      contact: form.contact.trim(),
-      source: form.source || 'Walk-In',
-      course: form.course || courseSearch.trim() || 'Not Specified',
-      counsellor: form.counsellor || 'Khushi Soni',
-      date: form.date,
-      leadType: form.leadType || 'Cold',
-      alternateContact: form.alternateContact?.trim(),
-      remarks: form.remarks?.trim()
-    });
-    if (!editingLead) handleReset();
+  const choose = (course) => {
+    onChange(course);
+    setOpen(false);
+    setActive(-1);
   };
 
-  // Shared class tokens
-  const inputCls = "w-full bg-[#FAFAF9] border border-[#E3E1DC] rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none focus:border-[#E31C1C] focus:ring-1 focus:ring-[#E31C1C]/20 transition-all";
-  const labelCls = "block text-[11px] font-black text-slate-600 uppercase tracking-wider mb-1.5";
-  const sectionHeaderCls = "flex items-center gap-2 text-xs font-black text-slate-700 uppercase tracking-wider mb-5";
+  const onKeyDown = (e) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!open) openList();
+      else setActive((i) => Math.min(i + 1, options.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActive((i) => Math.max(i - 1, 0));
+    } else if (e.key === 'Enter' && showList && active >= 0) {
+      e.preventDefault(); // pick the course instead of submitting the form
+      choose(options[active]);
+    } else if (e.key === 'Escape' && showList) {
+      e.preventDefault();
+      setOpen(false);
+    }
+  };
 
   return (
     <div className="relative">
+      <BookOpen size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+      <input
+        id={id}
+        role="combobox"
+        aria-expanded={showList}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
+        aria-invalid={invalid || undefined}
+        autoComplete="off"
+        placeholder="Select or type course name"
+        className={inputCls(invalid, 'pl-8 pr-9')}
+        value={value}
+        onChange={(e) => {
+          onChange(e.target.value);
+          setOpen(true);
+          setActive(-1);
+        }}
+        onFocus={openList}
+        onClick={() => !open && openList()}
+        onBlur={() => setOpen(false)}
+        onKeyDown={onKeyDown}
+      />
+      <Search size={14} aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+      {showList && (
+        <ul
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#E3E1DC] rounded-xl shadow-lg z-20 max-h-56 overflow-y-auto py-1"
+        >
+          {options.map((c, i) => (
+            <li
+              key={c}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={c === value}
+              onMouseDown={(e) => e.preventDefault()} // keep focus in the input so the click lands
+              onClick={() => choose(c)}
+              className={`px-4 py-2.5 text-xs font-semibold cursor-pointer transition-colors ${
+                i === active
+                  ? 'bg-rose-50 text-[#E31C1C]'
+                  : c === value
+                    ? 'text-[#E31C1C]'
+                    : 'text-slate-700 hover:bg-rose-50 hover:text-[#E31C1C]'
+              }`}
+            >
+              {c}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
 
-      {/* Title Header with Lead Source Filter */}
-      <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 mb-5 shadow-sm">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div className="flex items-center gap-2 text-[11px] text-slate-400 font-black uppercase tracking-widest shrink-0">
-            <Users size={13} className="text-[#E31C1C]" />
-            NEW OFFLINE LEAD ENTRY
+export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, existingLeads = [], onViewAll, onEnroll }) {
+  const isEdit = Boolean(editingLead);
+  const editingId = editingLead ? (editingLead._id || editingLead.id) : null;
+
+  const [form, setForm] = useState(() => (isEdit ? fromLead(editingLead) : readDraft()?.form || freshDraft()));
+  const [step, setStep] = useState(() => (isEdit ? 2 : readDraft()?.step || 1));
+  const [saved, setSaved] = useState(null); // just-created lead -> "Lead saved" screen
+  const [attempted, setAttempted] = useState(false); // show field errors after the first Save
+  const [serverError, setServerError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const rootRef = useRef(null);
+  const nameRef = useRef(null);
+  const tileRef = useRef(null); // selected tile, else the first one
+  const barRef = useRef(null); // step 1 Continue bar
+  const afterSaveRef = useRef(null);
+  const focusNext = useRef(null); // ref to focus once the next screen has rendered
+
+  useEffect(() => {
+    if (!isEdit && !saved) writeDraft(form, step);
+  }, [form, step, isEdit, saved]);
+
+  // New screen: bring its top into view and put focus where the counsellor continues
+  useEffect(() => {
+    const root = rootRef.current;
+    if (root && root.getBoundingClientRect().top < 0) root.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const target = focusNext.current;
+    focusNext.current = null;
+    target?.current?.focus({ preventScroll: true });
+  }, [step, saved]);
+
+  const phoneDigits = cleanPhone(form.contact);
+  const courseKey = form.course.trim();
+  // Same number already on file: the lead with the same course first (the server refuses that pair), then newest
+  const duplicates = useMemo(() => {
+    if (phoneDigits.length !== 10 || !Array.isArray(existingLeads)) return [];
+    const sameCourse = (l) => (courseKey && (l.course || '').trim() === courseKey ? 1 : 0);
+    return existingLeads
+      .filter((l) => l && (l._id || l.id) !== editingId && cleanPhone(l.phone) === phoneDigits)
+      .sort((a, b) => (sameCourse(b) - sameCourse(a))
+        || (new Date(b.date || b.createdAt || 0) - new Date(a.date || a.createdAt || 0)));
+  }, [existingLeads, phoneDigits, editingId, courseKey]);
+
+  const sourceMeta = LEAD_SOURCES.find((s) => s.value === form.source);
+  const detail = SOURCE_DETAIL[form.source];
+  const typeOptions = isEdit ? [...LEAD_TYPES, SALE_TYPE] : LEAD_TYPES;
+  const check = attempted ? validate(form) : { message: '', fields: [] };
+  const bad = (field) => check.fields.includes(field);
+  const counsellorOptions = [...new Set([form.counsellor, ...COUNSELLORS].filter(Boolean))];
+
+  const set = (key, value) => {
+    setForm((f) => ({ ...f, [key]: value }));
+    setServerError('');
+  };
+
+  const setPhone = (raw) => {
+    let digits = String(raw).replace(/\D/g, '');
+    if (digits.length > 10) digits = cleanPhone(digits); // pasted with +91 or a leading 0
+    set('contact', digits.slice(0, 10));
+  };
+
+  const pickSource = (value) => {
+    setForm((f) => (f.source === value ? f : { ...f, source: value, sourceDetail: '' }));
+    setServerError('');
+    // `sticky` can't pin the bar here (the app's body has overflow-x: hidden), so on phones,
+    // where the boxes fill the screen, scroll the Continue bar (and any follow-up question above it) into view
+    requestAnimationFrame(() => {
+      const bar = barRef.current;
+      if (bar && bar.getBoundingClientRect().bottom > window.innerHeight) {
+        bar.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+  };
+
+  const goToDetails = (e) => {
+    e.preventDefault();
+    if (!form.source) return;
+    focusNext.current = nameRef;
+    setStep(2);
+  };
+
+  const backToSource = () => {
+    focusNext.current = tileRef;
+    setStep(1);
+  };
+
+  const clearForm = () => {
+    clearDraft();
+    setForm(freshDraft());
+    setAttempted(false);
+    setServerError('');
+    focusNext.current = tileRef;
+    setStep(1);
+  };
+
+  const addAnother = () => {
+    focusNext.current = tileRef;
+    setSaved(null);
+  };
+
+  const focusField = (field) => {
+    const el = field === 'leadType'
+      ? rootRef.current?.querySelector('input[name="leadType"]')
+      : document.getElementById(`lead-${field}`);
+    el?.focus();
+  };
+
+  const handleSave = async (e) => {
+    e.preventDefault();
+    if (submitting) return;
+    setAttempted(true);
+    const result = validate(form);
+    if (result.message) {
+      focusField(result.fields[0]);
+      return;
+    }
+
+    const data = {
+      name: form.name.trim(),
+      contact: cleanPhone(form.contact),
+      alternateContact: form.alternateContact.replace(/\D/g, ''),
+      email: form.email.trim(),
+      area: form.area.trim(),
+      source: form.source,
+      sourceDetail: SOURCE_DETAIL[form.source] ? form.sourceDetail.trim() : '',
+      course: form.course.trim(),
+      leadType: form.leadType,
+      counsellor: form.counsellor || DEFAULT_COUNSELLOR,
+      date: form.date || todayYMD(),
+      followUpDate: form.followUpDate || '',
+      remarks: form.remarks.trim(),
+    };
+
+    setSubmitting(true);
+    setServerError('');
+    try {
+      const created = await onSubmit(data);
+      if (isEdit) return; // the parent goes back to the saved leads list
+      clearDraft();
+      setSaved({ ...data, id: created?._id || created?.id });
+      setForm(freshDraft());
+      setStep(1);
+      setAttempted(false);
+      focusNext.current = afterSaveRef;
+    } catch (err) {
+      setServerError(err?.response?.data?.message || 'Could not save the lead. Check the connection and try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  /* ---------- Lead saved ---------- */
+  if (saved) {
+    const src = LEAD_SOURCES.find((s) => s.value === saved.source);
+    const summary = [
+      `${saved.leadType} lead`,
+      saved.course,
+      `via ${src ? src.label : saved.source}${saved.sourceDetail ? ` (${saved.sourceDetail})` : ''}`,
+      saved.followUpDate ? `follow up ${showDay(saved.followUpDate)}` : '',
+    ].filter(Boolean).join(' · ');
+
+    return (
+      <div ref={rootRef} className="max-w-4xl mx-auto">
+        <div className="bg-white border border-[#E8E6E1] rounded-2xl shadow-sm px-5 py-10 sm:py-12 text-center">
+          <div role="status">
+            <span className="inline-block border-[3px] border-[#E31C1C] text-[#E31C1C] text-xs font-black uppercase tracking-[0.2em] px-4 py-1.5 rounded-lg -rotate-3 mb-5">
+              Lead saved
+            </span>
+            <h2 className="text-2xl sm:text-3xl font-black text-slate-800 tracking-tight break-words">{saved.name}</h2>
+            <p className="text-sm font-semibold text-slate-500 mt-2">{summary}</p>
+            <p className="text-xs font-bold text-slate-400 mt-1">{saved.contact}</p>
           </div>
-          
-          <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar">
-            <Filter size={13} className="text-slate-400 shrink-0 mr-1" />
-            {LEAD_SOURCES.map(src => (
-              <button
-                key={src}
-                onClick={() => set('source', src)}
-                className={`px-3 py-1.5 rounded-lg text-[10px] font-black uppercase tracking-wider whitespace-nowrap transition-colors border ${
-                  form.source === src 
-                    ? 'bg-[#E31C1C] text-white border-[#E31C1C]' 
-                    : 'bg-[#FAFAF9] text-slate-500 border-[#E8E6E1] hover:bg-slate-50'
-                }`}
-              >
-                {src}
+          <div className="mt-7 flex flex-col sm:flex-row sm:justify-center gap-2.5">
+            <button ref={afterSaveRef} type="button" onClick={addAnother} className={primaryBtn}>
+              <UserPlus size={14} /> Add another lead
+            </button>
+            {onViewAll && (
+              <button type="button" onClick={onViewAll} className={ghostBtn}>
+                <List size={14} /> View all leads
               </button>
-            ))}
+            )}
+            {onEnroll && (
+              <button type="button" onClick={() => onEnroll(enrollPayload(saved))} className={ghostBtn}>
+                <GraduationCap size={14} /> Enroll now
+              </button>
+            )}
           </div>
         </div>
       </div>
+    );
+  }
 
-      {/* Form Card */}
-      <div className="bg-white border border-[#E8E6E1] rounded-2xl p-6 shadow-sm">
-        <div className={sectionHeaderCls}>
-          <User size={15} className="text-[#E31C1C]" />
-          Lead Information
+  /* ---------- Step 1: reference source ---------- */
+  if (step === 1) {
+    return (
+      <form ref={rootRef} onSubmit={goToDetails} noValidate className="max-w-4xl mx-auto">
+        <StepPills step={1} />
+        <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">How did this student hear about us?</h2>
+        <p className="text-xs sm:text-sm font-semibold text-slate-500 mt-1.5 mb-5">
+          Select the reference first, then fill in their details.
+        </p>
+
+        <div
+          role="group"
+          aria-label="Reference source"
+          className="grid grid-cols-2 lg:grid-cols-5 auto-rows-[112px] lg:auto-rows-[132px] gap-2.5 lg:gap-3"
+        >
+          {LEAD_SOURCES.map((s, i) => {
+            const on = form.source === s.value;
+            return (
+              <SourceTile
+                key={s.value}
+                source={s}
+                selected={on}
+                onPick={() => pickSource(s.value)}
+                tileRef={on || (!sourceMeta && i === 0) ? tileRef : undefined}
+              />
+            );
+          })}
+        </div>
+
+        {form.source && !sourceMeta && (
+          <p className="mt-3 text-[11px] font-semibold text-slate-500">
+            Saved earlier as “{form.source}”. Pick a tile to change it, or continue to keep it.
+          </p>
+        )}
+
+        {detail && (
+          <div className="mt-4 bg-white border border-[#E8E6E1] rounded-2xl p-4 sm:p-5 shadow-sm">
+            <Field id="lead-sourceDetail" label={detail.label}>
+              {detail.options ? (
+                <select
+                  id="lead-sourceDetail"
+                  className={inputCls()}
+                  value={form.sourceDetail}
+                  onChange={(e) => set('sourceDetail', e.target.value)}
+                >
+                  <option value="">Select</option>
+                  {detail.options.map((o) => <option key={o} value={o}>{o}</option>)}
+                </select>
+              ) : (
+                <input
+                  id="lead-sourceDetail"
+                  className={inputCls()}
+                  value={form.sourceDetail}
+                  placeholder={detail.placeholder}
+                  autoComplete="off"
+                  onChange={(e) => set('sourceDetail', e.target.value)}
+                />
+              )}
+            </Field>
+          </div>
+        )}
+
+        <div ref={barRef} className={stickyBar}>
+          {isEdit && onCancel ? (
+            <button type="button" onClick={onCancel} className={ghostBtn}>Cancel</button>
+          ) : (
+            <p className="text-[11px] font-bold text-slate-400 text-center sm:text-left">
+              {sourceMeta
+                ? <>Reference: <span className="text-slate-700">{sourceMeta.label}</span></>
+                : 'Pick where the student heard about us'}
+            </p>
+          )}
+          <button type="submit" disabled={!form.source} className={primaryBtn}>
+            Continue to details <ArrowRight size={14} />
+          </button>
+        </div>
+      </form>
+    );
+  }
+
+  /* ---------- Step 2: lead details ---------- */
+  const dupe = duplicates[0];
+  const dupeBlocksSave = Boolean(!isEdit && dupe && courseKey && (dupe.course || '').trim() === courseKey);
+
+  return (
+    <form ref={rootRef} onSubmit={handleSave} noValidate className="max-w-4xl mx-auto">
+      <StepPills step={2} />
+      <h2 className="text-xl sm:text-2xl font-black text-slate-800 tracking-tight">{isEdit ? 'Edit lead' : 'Lead details'}</h2>
+      <p className="text-xs sm:text-sm font-semibold text-slate-500 mt-1.5 mb-5">
+        Fields marked <span className="text-[#E31C1C]">*</span> are required.
+      </p>
+
+      <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 sm:p-6 shadow-sm space-y-5">
+        {/* Reference picked in step 1 */}
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-[#FAF9F6] border border-[#EBEAE6] rounded-xl px-3.5 py-2.5">
+          <p className="flex items-center gap-2 min-w-0 text-xs font-semibold text-slate-600">
+            <span aria-hidden="true" className="w-5 h-5 shrink-0 flex items-center justify-center">
+              {sourceMeta
+                ? <SourceMark source={sourceMeta} className="w-full h-full" />
+                : <span className="w-2.5 h-2.5 rounded-full bg-slate-400" />}
+            </span>
+            <span className="min-w-0 break-words">
+              Reference: <b className="font-black text-slate-800">{sourceMeta?.label || form.source || 'Not set'}</b>
+              {detail && form.sourceDetail ? ` · ${form.sourceDetail}` : ''}
+            </span>
+          </p>
+          <button
+            type="button"
+            onClick={backToSource}
+            className="text-[11px] font-black text-[#E31C1C] hover:underline cursor-pointer px-2 py-1 rounded-lg"
+          >
+            Change
+          </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4">
-
-          {/* 1. Name */}
-          <div>
-            <label className={labelCls}>Full Name <span className="text-[#E31C1C]">*</span></label>
+          <Field id="lead-name" label="Full name" required>
             <input
-              className={inputCls}
-              placeholder="Enter student's full name"
+              id="lead-name"
+              ref={nameRef}
+              className={inputCls(bad('name'))}
+              aria-invalid={bad('name') || undefined}
+              placeholder="Student's full name"
+              autoComplete="off"
+              autoCapitalize="words"
               value={form.name}
-              onChange={e => set('name', e.target.value)}
+              onChange={(e) => set('name', e.target.value)}
             />
-          </div>
+          </Field>
 
-          {/* 2. Contact */}
-          <div>
-            <label className={labelCls}>Contact Number <span className="text-[#E31C1C]">*</span></label>
+          <Field id="lead-contact" label="Mobile number" required>
             <div className="relative">
-              <Phone size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Phone size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               <input
-                className={`${inputCls} pl-8`}
-                placeholder="10-digit mobile number"
-                maxLength={10}
+                id="lead-contact"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="off"
+                className={inputCls(bad('contact'), 'pl-8 pr-4')}
+                aria-invalid={bad('contact') || undefined}
+                aria-describedby={dupe ? 'lead-dupe' : undefined}
+                placeholder="10-digit mobile"
                 value={form.contact}
-                onChange={e => set('contact', e.target.value.replace(/\D/, ''))}
+                onChange={(e) => setPhone(e.target.value)}
               />
             </div>
-            <p className="text-[10px] text-slate-400 mt-1 font-semibold">Without country prefix (e.g. 09876543210)</p>
-          </div>
+          </Field>
 
-          {/* Alternate Contact */}
-          <div>
-            <label className={labelCls}>Alternate Number <span className="text-slate-400 font-normal lowercase">(Optional)</span></label>
+          {dupe && (
+            <div
+              id="lead-dupe"
+              role="status"
+              className="sm:col-span-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800"
+            >
+              <TriangleAlert size={14} aria-hidden="true" className="shrink-0 mt-px" />
+              <p>
+                This number is already registered: <b className="font-black">{dupe.name}</b>, enquired{' '}
+                {formatDate(dupe.date || dupe.createdAt)}
+                {dupe.course ? ` for ${dupe.course}` : ''} ({isAdmitted(dupe) ? 'admission done' : 'open lead'}).
+                {dupeBlocksSave && ' A second lead for the same course can’t be saved, so update that lead from Saved Leads instead.'}
+                {duplicates.length > 1 && ` ${duplicates.length - 1} more lead${duplicates.length > 2 ? 's' : ''} with this number.`}
+              </p>
+            </div>
+          )}
+
+          <Field id="lead-alternateContact" label="Alternate number" optional>
             <div className="relative">
-              <Phone size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Phone size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               <input
-                className={`${inputCls} pl-8`}
-                placeholder="10-digit mobile number"
-                maxLength={10}
-                value={form.alternateContact || ''}
-                onChange={e => set('alternateContact', e.target.value.replace(/\D/, ''))}
+                id="lead-alternateContact"
+                type="tel"
+                inputMode="numeric"
+                autoComplete="off"
+                className={inputCls(false, 'pl-8 pr-4')}
+                placeholder="10-digit mobile"
+                value={form.alternateContact}
+                onChange={(e) => set('alternateContact', e.target.value.replace(/\D/g, '').slice(0, 10))}
               />
             </div>
-          </div>
+          </Field>
 
-          {/* 3. Course */}
-          <div className="relative">
-            <label className={labelCls}>Course Interested In <span className="text-[#E31C1C]">*</span></label>
+          <Field id="lead-email" label="Email">
             <div className="relative">
-              <BookOpen size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <Mail size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
               <input
-                className={`${inputCls} pl-8 pr-10`}
-                placeholder="Select or type course name"
-                value={form.course || courseSearch}
-                onFocus={() => setShowCourseDropdown(true)}
-                onChange={e => {
-                  setCourseSearch(e.target.value);
-                  set('course', '');
-                  setShowCourseDropdown(true);
-                }}
+                id="lead-email"
+                type="email"
+                inputMode="email"
+                autoComplete="off"
+                className={inputCls(bad('email'), 'pl-8 pr-4')}
+                aria-invalid={bad('email') || undefined}
+                placeholder="student@example.com"
+                value={form.email}
+                onChange={(e) => set('email', e.target.value)}
               />
-              <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400" />
             </div>
-            {showCourseDropdown && (
-              <div className="absolute left-0 right-0 mt-1 bg-white border border-[#E3E1DC] rounded-xl shadow-lg z-20 max-h-48 overflow-y-auto">
-                {filteredCourses.map(c => (
-                  <div
-                    key={c}
-                    className="px-4 py-2.5 text-xs font-semibold text-slate-700 hover:bg-rose-50 hover:text-[#E31C1C] cursor-pointer transition-colors"
-                    onClick={() => {
-                      set('course', c);
-                      setCourseSearch('');
-                      setShowCourseDropdown(false);
-                    }}
-                  >
-                    {c}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
+          </Field>
 
-          {/* 4. Lead Type (Replacement for Reference) */}
-          <div>
-            <label className={labelCls}>Lead Type <span className="text-[#E31C1C]">*</span></label>
-            <div className="flex items-center gap-2 mt-1">
-              {LEAD_TYPES.map(type => (
-                <button
-                  key={type.label}
-                  onClick={() => set('leadType', type.label)}
-                  className={`flex-1 py-2 rounded-xl text-[10px] font-black uppercase tracking-wider transition-all border ${
-                    form.leadType === type.label 
-                      ? type.color 
-                      : 'bg-[#FAFAF9] text-slate-500 border-[#E8E6E1] hover:bg-slate-50'
+          <Field id="lead-area" label="Area / City">
+            <div className="relative">
+              <MapPin size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+              <input
+                id="lead-area"
+                autoComplete="off"
+                className={inputCls(false, 'pl-8 pr-4')}
+                placeholder="e.g. Malviya Nagar"
+                value={form.area}
+                onChange={(e) => set('area', e.target.value)}
+              />
+            </div>
+          </Field>
+
+          <Field id="lead-course" label="Course interest" required>
+            <CourseCombobox id="lead-course" value={form.course} invalid={bad('course')} onChange={(v) => set('course', v)} />
+          </Field>
+        </div>
+
+        <fieldset>
+          <legend className={labelCls}>
+            Type of lead <span className="text-[#E31C1C]">*</span>
+          </legend>
+          <div className={`grid grid-cols-1 gap-2.5 ${typeOptions.length > 3 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
+            {typeOptions.map((t) => {
+              const on = form.leadType === t.value;
+              return (
+                <label
+                  key={t.value}
+                  className={`relative flex items-start gap-3 rounded-xl border-2 px-3.5 py-3 cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#E31C1C]/30 ${
+                    on ? t.on : bad('leadType') ? 'border-rose-300 bg-white' : 'border-[#E8E6E1] bg-white hover:border-slate-400'
                   }`}
                 >
-                  {type.label}
-                </button>
-              ))}
+                  <input
+                    type="radio"
+                    name="leadType"
+                    value={t.value}
+                    checked={on}
+                    onChange={() => set('leadType', t.value)}
+                    className="sr-only"
+                  />
+                  <span aria-hidden="true" className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${t.dot}`} />
+                  <span className="flex flex-col pr-5">
+                    <span className="text-sm font-black text-slate-800">{t.value}</span>
+                    <span className="text-[11px] font-semibold text-slate-500">{t.hint}</span>
+                  </span>
+                  {on && <Check size={14} strokeWidth={3} aria-hidden="true" className="absolute top-3 right-3 text-slate-700" />}
+                </label>
+              );
+            })}
+          </div>
+        </fieldset>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <Field id="lead-date" label="Enquiry date">
+            <div className={bad('date') ? 'rounded-xl ring-2 ring-[#E31C1C]/40' : undefined}>
+              <DatePicker id="lead-date" value={form.date} onChange={(v) => set('date', v)} aria-invalid={bad('date') || undefined} />
             </div>
-          </div>
-
-          {/* 5. Counsellor */}
-          <div>
-            <label className={labelCls}>Assigned Counsellor</label>
+          </Field>
+          <Field id="lead-followUpDate" label="Next follow-up">
+            <div className={bad('followUpDate') ? 'rounded-xl ring-2 ring-[#E31C1C]/40' : undefined}>
+              <DatePicker
+                id="lead-followUpDate"
+                value={form.followUpDate}
+                onChange={(v) => set('followUpDate', v)}
+                aria-invalid={bad('followUpDate') || undefined}
+              />
+            </div>
+          </Field>
+          <Field id="lead-counsellor" label="Assigned counsellor">
             <select
-              className={inputCls}
-              value={form.counsellor || 'Khushi Soni'}
-              onChange={e => set('counsellor', e.target.value)}
+              id="lead-counsellor"
+              className={inputCls()}
+              value={form.counsellor}
+              onChange={(e) => set('counsellor', e.target.value)}
             >
-              {COUNSELLORS.map(c => (
-                <option key={c} value={c}>{c}</option>
-              ))}
+              {counsellorOptions.map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
-          </div>
-
-          {/* 6. Date */}
-          <div>
-            <DatePicker
-              label="Enquiry Date *"
-              value={form.date}
-              onChange={val => set('date', val)}
-            />
-          </div>
-
-          {/* 7. Remarks */}
-          <div className="sm:col-span-2">
-            <label className={labelCls}>Remarks / Conversation Notes</label>
-            <textarea
-              className={`${inputCls} resize-none`}
-              rows={3}
-              placeholder="Enter details of conversation with the lead..."
-              value={form.remarks}
-              onChange={e => set('remarks', e.target.value)}
-            />
-          </div>
+          </Field>
         </div>
+
+        <Field id="lead-remarks" label="Remarks / notes">
+          <textarea
+            id="lead-remarks"
+            rows={3}
+            className={`${inputCls()} resize-y`}
+            placeholder="Budget, preferred timing, questions asked…"
+            value={form.remarks}
+            onChange={(e) => set('remarks', e.target.value)}
+          />
+        </Field>
       </div>
 
-      {/* Footer Bar */}
-      <div className="sticky bottom-0 mt-6 -mx-0 bg-white border-t border-[#E3E1DC] px-6 py-4 flex items-center justify-between z-10 rounded-b-2xl">
-        <div className="flex items-center gap-3">
-          {onCancel ? (
-            <button
-              onClick={onCancel}
-              className="text-xs font-black text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-            >
-              Cancel
-            </button>
+      {(check.message || serverError) && (
+        <p role="alert" className="mt-4 flex items-start gap-2 text-xs font-bold text-[#E31C1C]">
+          <TriangleAlert size={14} aria-hidden="true" className="shrink-0 mt-px" />
+          {check.message || serverError}
+        </p>
+      )}
+
+      <div className={stickyBar}>
+        <div className="flex items-center justify-center sm:justify-start gap-2">
+          {isEdit ? (
+            onCancel && <button type="button" onClick={onCancel} className={ghostBtn}>Cancel</button>
           ) : (
             <>
-              <button
-                onClick={() => onSubmit && onSubmit(null)}
-                className="text-xs font-black text-slate-500 hover:text-slate-800 transition-colors cursor-pointer"
-              >
-                Cancel
+              <button type="button" onClick={backToSource} className={ghostBtn}>
+                <ArrowLeft size={14} /> Back
               </button>
               <button
-                onClick={handleReset}
-                className="flex items-center gap-1.5 text-xs font-black text-slate-600 border border-[#E3E1DC] px-4 py-2 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer"
+                type="button"
+                onClick={clearForm}
+                className="inline-flex items-center gap-1.5 text-xs font-black text-slate-500 hover:text-slate-800 px-3 py-2.5 rounded-xl cursor-pointer"
               >
-                <RotateCcw size={13} />
-                Reset Form
+                <RotateCcw size={13} /> Clear form
               </button>
             </>
           )}
         </div>
-        <div className="flex items-center gap-3">
-          {editingLead ? (
-            <button
-              onClick={handleSubmit}
-              className="flex items-center gap-2 bg-[#E31C1C] hover:bg-[#c01919] text-white text-xs font-black px-6 py-2.5 rounded-xl transition-colors cursor-pointer shadow-sm"
-            >
-              <Save size={14} />
-              Save Changes
-            </button>
-          ) : (
-            <>
-              <button
-                className="flex items-center gap-2 border border-[#E3E1DC] text-xs font-black text-slate-700 px-5 py-2.5 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer"
-              >
-                <Save size={14} />
-                Save Draft
-              </button>
-              <button
-                onClick={handleSubmit}
-                className="flex items-center gap-2 bg-[#E31C1C] hover:bg-[#c01919] text-white text-xs font-black px-6 py-2.5 rounded-xl transition-colors cursor-pointer shadow-sm"
-              >
-                <Send size={14} />
-                Submit Lead
-              </button>
-            </>
-          )}
-        </div>
+        <button type="submit" disabled={submitting} className={primaryBtn}>
+          <Save size={14} /> {submitting ? 'Saving…' : isEdit ? 'Save changes' : 'Save lead'}
+        </button>
       </div>
-    </div>
+    </form>
   );
 }

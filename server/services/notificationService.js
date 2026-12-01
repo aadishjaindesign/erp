@@ -53,11 +53,17 @@ class NotificationService {
 
       if (asyncMode) {
         // Enqueue to BullMQ worker for async decoupled processing
-        await addNotificationJob('send-notification', {
+        const job = await addNotificationJob('send-notification', {
           action: 'CREATE_NOTIFICATION',
           payload
         });
-        return { success: true, queued: true, ...payload };
+        if (job) {
+          return { success: true, queued: true, ...payload };
+        }
+        // Queue unavailable (Redis not configured/offline): write directly so the alert is never lost
+        const notification = await Notification.create(payload);
+        this.dispatchEvent(notification);
+        return notification;
       } else {
         // Direct synchronous database write
         const notification = await Notification.create(payload);

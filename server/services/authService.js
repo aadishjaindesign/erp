@@ -2,6 +2,11 @@ const userRepository = require('../repositories/userRepository');
 const permissionRepository = require('../repositories/permissionRepository');
 const jwt = require('jsonwebtoken');
 
+// Short-lived in-memory cache of resolved user context (user + role + permissions), keyed by user id.
+// Users/roles only change through startup seeding, so 60s staleness is safe.
+const AUTH_CACHE_TTL_MS = 60 * 1000;
+const authContextCache = new Map();
+
 class AuthService {
   generateToken(id, email) {
     return jwt.sign(
@@ -202,7 +207,28 @@ class AuthService {
 
   async verifyUserToken(token) {
     const decoded = jwt.verify(token, process.env.JWT_SECRET || 'super_secret_erp_key_12345');
-    
+
+    // Fast path: reuse the resolved user context for a short time so every API call
+    // doesn't pay 4-5 sequential DB round-trips (user + role + permissions) before doing real work.
+    const cacheKey = String(decoded.id || decoded.email || '');
+    const cached = cacheKey && authContextCache.get(cacheKey);
+    if (cached && Date.now() - cached.at < AUTH_CACHE_TTL_MS) {
+      return { ...cached.value };
+    }
+
+    const result = await this._resolveUserFromToken(decoded);
+    if (cacheKey && result) {
+      if (authContextCache.size > 500) authContextCache.clear();
+      authContextCache.set(cacheKey, { value: result, at: Date.now() });
+    }
+    return { ...result };
+  }
+
+  clearAuthCache() {
+    authContextCache.clear();
+  }
+
+  async _resolveUserFromToken(decoded) {
     // Fail fast if database is disconnected
     const mongoose = require('mongoose');
     if (mongoose.connection.readyState !== 1) {

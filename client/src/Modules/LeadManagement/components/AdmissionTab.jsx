@@ -4,16 +4,20 @@ import AdmissionForm from './AdmissionForm';
 import RegisteredStudents from './RegisteredStudents';
 import { leadApi } from '../api/leadApi';
 
-export default function AdmissionTab() {
+export default function AdmissionTab({ prefill = null, onPrefillUsed }) {
   const [nestedTab, setNestedTab] = useState('new-admission'); // 'new-admission' | 'registered-students'
   const [registeredStudents, setRegisteredStudents] = useState([]);
   const [editingStudent, setEditingStudent] = useState(null);
+  // Lead handed over by "Enroll now" in Offline Leads: fills the new admission form once
+  const [leadPrefill, setLeadPrefill] = useState(prefill);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
 
   useEffect(() => {
     fetchAdmittedStudents();
+    if (prefill && onPrefillUsed) onPrefillUsed();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const fetchAdmittedStudents = async () => {
@@ -37,9 +41,16 @@ export default function AdmissionTab() {
       if (editingStudent) {
         const response = await leadApi.updateAdmittedStudent(editingStudent.id, studentData);
         if (response && response.success) {
-          setRegisteredStudents(prev =>
-            prev.map(s => s.id === editingStudent.id ? { ...response.data, id: s.id, name: response.data.fullName || response.data.name } : s)
-          );
+          // Move the updated student to the top of the list
+          setRegisteredStudents(prev => [
+            {
+              ...response.data,
+              id: editingStudent.id,
+              name: response.data.fullName || response.data.name,
+              updatedAt: response.data.updatedAt || new Date().toISOString()
+            },
+            ...prev.filter(s => s.id !== editingStudent.id)
+          ]);
           setEditingStudent(null);
           setNestedTab('registered-students');
           alert('Student information successfully updated!');
@@ -51,6 +62,7 @@ export default function AdmissionTab() {
         if (response && response.success) {
           const admittedData = response.data;
           setRegisteredStudents(prev => [{ ...admittedData, id: admittedData._id || Date.now().toString(), name: admittedData.fullName || admittedData.name }, ...prev]);
+          setLeadPrefill(null);
           setNestedTab('registered-students');
           alert('Admission successfully integrated with Fees Management!');
         } else {
@@ -66,6 +78,7 @@ export default function AdmissionTab() {
   };
 
   const handleEditStudent = (student) => {
+    setLeadPrefill(null);
     setEditingStudent(student);
     setNestedTab('new-admission');
   };
@@ -113,6 +126,7 @@ export default function AdmissionTab() {
           onClick={() => {
             setNestedTab('registered-students');
             setEditingStudent(null);
+            setLeadPrefill(null);
           }}
           className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black uppercase tracking-wider transition-all ${
             nestedTab === 'registered-students'
@@ -130,6 +144,7 @@ export default function AdmissionTab() {
         <AdmissionForm
           onSubmit={handleAdmissionSubmit}
           editingStudent={editingStudent}
+          prefill={editingStudent ? null : leadPrefill}
           onCancel={editingStudent ? handleCancelEdit : null}
           isSubmitting={isSubmitting}
         />

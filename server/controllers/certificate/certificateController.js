@@ -51,7 +51,7 @@ exports.createCertificate = async (req, res, next) => {
       module: 'Academics',
       type: 'SUCCESS',
       priority: 'MEDIUM',
-      actionUrl: '/certificates'
+      actionUrl: '/certificate-management'
     }).catch(e => console.warn('[CertificateController] Notification enqueue warning:', e.message));
 
     if (req.body.email) {
