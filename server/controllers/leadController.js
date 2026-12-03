@@ -139,7 +139,7 @@ const deleteLead = async (req, res) => {
 
 const updateLead = async (req, res) => {
   try {
-    const { name, phone, email, message, course, source, sourceDetail, area, status, counsellor, date, followUpDate, alternatePhone, leadType } = req.body;
+    const { name, phone, email, message, course, source, sourceDetail, area, status, counsellor, date, followUpDate, alternatePhone, leadType, enrolledOn, followUpLogs, newFollowUpLog } = req.body;
 
     const updateData = {};
     if (name !== undefined) updateData.name = name.trim();
@@ -156,10 +156,24 @@ const updateLead = async (req, res) => {
     if (sourceDetail !== undefined) updateData.sourceDetail = sourceDetail;
     if (area !== undefined) updateData.area = area;
     if (followUpDate !== undefined) updateData.followUpDate = followUpDate || null;
+    if (enrolledOn !== undefined) updateData.enrolledOn = enrolledOn || null;
+    if (Array.isArray(followUpLogs)) updateData.followUpLogs = followUpLogs;
+
+    const updateOps = Object.keys(updateData).length ? { $set: updateData } : {};
+    if (newFollowUpLog && newFollowUpLog.text) {
+      updateOps.$push = {
+        followUpLogs: {
+          date: newFollowUpLog.date || new Date().toISOString().slice(0, 10),
+          text: String(newFollowUpLog.text).trim(),
+          by: newFollowUpLog.by || '',
+          createdAt: new Date(),
+        },
+      };
+    }
 
     const updated = await Lead.findByIdAndUpdate(
       req.params.id,
-      updateData,
+      updateOps,
       { returnDocument: 'after' }
     );
 
@@ -252,6 +266,8 @@ const admitStudent = async (req, res) => {
 
     existingLead.leadType = 'Sale';
     existingLead.status = 'Converted';
+    existingLead.enrolledOn = new Date();
+    existingLead.followUpDate = null;
     await existingLead.save();
 
     // 1. Calculate and validate remaining fees

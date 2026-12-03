@@ -58,6 +58,17 @@ const leadSchema = new mongoose.Schema(
       type: String,
       default: "Cold", // Cold, Warm, Hot, Sale
     },
+    enrolledOn: {
+      type: Date,
+    },
+    followUpLogs: [
+      {
+        date: { type: String },
+        text: { type: String, trim: true },
+        by: { type: String, trim: true },
+        createdAt: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );

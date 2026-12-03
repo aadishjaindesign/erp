@@ -94,8 +94,8 @@ const CENTRE_REFERENCE_BY_SOURCE = {
 
 // "Enroll now" from a saved lead: carry over what the counsellor already entered
 function formFromLead(lead) {
-  const course = (lead.course || '').trim();
-  const listed = PREDEFINED_COURSES.includes(course);
+  // A lead can carry several courses ("Digital Marketing, Video Editing"): tick the listed ones, add the rest manually
+  const courses = String(lead.course || '').split(',').map((c) => c.trim()).filter((c) => c && c !== 'Not Specified');
   return {
     fullName: lead.name || '',
     contact: lead.phone || '',
@@ -103,8 +103,8 @@ function formFromLead(lead) {
     email: lead.email || '',
     address: lead.area || '',
     centreReference: CENTRE_REFERENCE_BY_SOURCE[lead.source] || '',
-    selectedCourses: listed ? [course] : [],
-    enrolledCourses: !listed && course && course !== 'Not Specified' ? [course] : [],
+    selectedCourses: courses.filter((c) => PREDEFINED_COURSES.includes(c)),
+    enrolledCourses: courses.filter((c) => !PREDEFINED_COURSES.includes(c)),
   };
 }
 

@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeft, ArrowRight, Check, Phone, Mail, MapPin, BookOpen, Search,
+  ArrowLeft, ArrowRight, Check, Phone, Mail, MapPin, BookOpen,
   TriangleAlert, RotateCcw, Save, UserPlus, List, GraduationCap,
-  Users, Megaphone, DoorOpen, Ellipsis
+  Users, Megaphone, DoorOpen, Ellipsis, ChevronDown, X, Plus
 } from 'lucide-react';
 import { formatDate } from '../../../utils/dateUtils';
 import DatePicker from '../../FeesManagement/components/DatePicker';
 import { COURSES } from '../../../constants/Courses';
 import { GoogleLogo, InstagramLogo, YouTubeLogo, FacebookLogo, ChatGPTLogo } from './SourceLogos';
+import { splitCourses, joinCourses } from '../utils/leadDeskUtils';
 
 /*
  * New offline lead, in the same order as the Lead Desk flow:
@@ -154,7 +155,7 @@ const validate = (f) => {
   const fields = [];
   if (!f.name.trim()) { missing.push('name'); fields.push('name'); }
   if (!isMobile(cleanPhone(f.contact))) { missing.push('a valid 10-digit mobile number'); fields.push('contact'); }
-  if (!f.course.trim()) { missing.push('course interest'); fields.push('course'); }
+  if (!splitCourses(f.course).length) { missing.push('at least one course'); fields.push('course'); }
   if (!f.leadType) { missing.push('lead type (Hot, Warm or Cold)'); fields.push('leadType'); }
   if (f.email.trim() && !isEmail(f.email.trim())) { notes.push('Check the email address.'); fields.push('email'); }
   if (f.date && f.date > todayYMD()) { notes.push("Enquiry date can't be in the future."); fields.push('date'); }
@@ -296,120 +297,239 @@ function SourceTile({ source, selected, onPick, tileRef }) {
   );
 }
 
-// Pick from the institute's course list, or type a course that isn't listed
-function CourseCombobox({ id, value, onChange, invalid }) {
+// Tick one or more courses from the institute's list, or type a course that isn't listed and add it.
+// The picked courses are kept as one string ("Digital Marketing, Video Editing"), which is how the lead stores them.
+function CourseMultiSelect({ id, value, onChange, invalid }) {
   const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
   const [active, setActive] = useState(-1);
+  const inputRef = useRef(null);
   const listRef = useRef(null);
   const listId = `${id}-options`;
 
-  const q = value.trim().toLowerCase();
-  const exact = COURSES.some((c) => c.toLowerCase() === q);
+  const selected = splitCourses(value);
+  const isPicked = (c) => selected.some((s) => s.toLowerCase() === c.toLowerCase());
+
+  const q = query.trim().toLowerCase();
   // "tal" should offer Tally before Digi-tal Marketing: name starts with it, then a word does, then anywhere
   const rank = (c) => {
     const lc = c.toLowerCase();
     if (lc.startsWith(q)) return 0;
     return lc.split(/[^a-z0-9+#]+/).some((w) => w.startsWith(q)) ? 1 : 2;
   };
-  const options = !q || exact
-    ? COURSES
-    : COURSES.filter((c) => c.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
-  const showList = open && options.length > 0;
+  // Courses typed in by hand earlier stay in the list so they can be unticked
+  const all = [...COURSES, ...selected.filter((c) => !COURSES.some((k) => k.toLowerCase() === c.toLowerCase()))];
+  const matches = !q ? all : all.filter((c) => c.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b));
+  const canAddTyped = Boolean(q) && !all.some((c) => c.toLowerCase() === q);
+  // Rows of the list: an "Add …" row first when the typed course isn't listed, then the courses
+  const rows = [...(canAddTyped ? [{ add: true, label: query.trim() }] : []), ...matches.map((c) => ({ label: c }))];
 
-  // Keep the highlighted option visible inside the list (without scrolling the page)
+  // Keep the highlighted row visible inside the list (without scrolling the page)
   useEffect(() => {
     const list = listRef.current;
-    const item = list?.children[active];
-    if (!showList || !item) return;
+    const item = list?.querySelector(`[data-row="${active}"]`);
+    if (!open || !item) return;
     if (item.offsetTop < list.scrollTop) list.scrollTop = item.offsetTop;
     else if (item.offsetTop + item.offsetHeight > list.scrollTop + list.clientHeight) {
       list.scrollTop = item.offsetTop + item.offsetHeight - list.clientHeight;
     }
-  }, [active, showList]);
+  }, [active, open]);
 
-  const openList = () => {
-    setOpen(true);
-    setActive(options.indexOf(value));
+  const toggle = (course) => {
+    const next = isPicked(course)
+      ? selected.filter((s) => s.toLowerCase() !== course.toLowerCase())
+      : [...selected, course];
+    onChange(joinCourses(next));
   };
 
-  const choose = (course) => {
-    onChange(course);
-    setOpen(false);
-    setActive(-1);
+  const pickRow = (row) => {
+    if (!row) return;
+    toggle(row.label);
+    if (row.add || q) {
+      setQuery(''); // after a search, clear it so the full list is back for the next pick
+      setActive(-1);
+    }
+    inputRef.current?.focus();
   };
 
   const onKeyDown = (e) => {
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (!open) openList();
-      else setActive((i) => Math.min(i + 1, options.length - 1));
+      setOpen(true);
+      setActive((i) => Math.min(i + 1, rows.length - 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActive((i) => Math.max(i - 1, 0));
-    } else if (e.key === 'Enter' && showList && active >= 0) {
-      e.preventDefault(); // pick the course instead of submitting the form
-      choose(options[active]);
-    } else if (e.key === 'Escape' && showList) {
+    } else if (e.key === 'Enter' && open) {
+      e.preventDefault(); // tick the course instead of submitting the form
+      pickRow(rows[active >= 0 ? active : 0]);
+    } else if (e.key === 'Escape' && open) {
       e.preventDefault();
       setOpen(false);
+    } else if (e.key === 'Backspace' && !query && selected.length) {
+      onChange(joinCourses(selected.slice(0, -1)));
     }
   };
 
   return (
-    <div className="relative">
-      <BookOpen size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-      <input
-        id={id}
-        role="combobox"
-        aria-expanded={showList}
-        aria-controls={listId}
-        aria-autocomplete="list"
-        aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
-        aria-invalid={invalid || undefined}
-        autoComplete="off"
-        placeholder="Select or type course name"
-        className={inputCls(invalid, 'pl-8 pr-9')}
-        value={value}
-        onChange={(e) => {
-          onChange(e.target.value);
-          setOpen(true);
-          setActive(-1);
+    <div
+      className="relative"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+      }}
+    >
+      {/* The box: picked courses as chips, then the search input */}
+      <div
+        onMouseDown={(e) => {
+          if (e.target === e.currentTarget) {
+            e.preventDefault();
+            inputRef.current?.focus();
+            setOpen(true);
+          }
         }}
-        onFocus={openList}
-        onClick={() => !open && openList()}
-        onBlur={() => setOpen(false)}
-        onKeyDown={onKeyDown}
-      />
-      <Search size={14} aria-hidden="true" className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-      {showList && (
-        <ul
-          ref={listRef}
-          id={listId}
-          role="listbox"
-          className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#E3E1DC] rounded-xl shadow-lg z-20 max-h-56 overflow-y-auto py-1"
-        >
-          {options.map((c, i) => (
-            <li
-              key={c}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-selected={c === value}
-              onMouseDown={(e) => e.preventDefault()} // keep focus in the input so the click lands
-              onClick={() => choose(c)}
-              className={`px-4 py-2.5 text-xs font-semibold cursor-pointer transition-colors ${
-                i === active
-                  ? 'bg-rose-50 text-[#E31C1C]'
-                  : c === value
-                    ? 'text-[#E31C1C]'
-                    : 'text-slate-700 hover:bg-rose-50 hover:text-[#E31C1C]'
-              }`}
+        className={`flex flex-wrap items-center gap-1.5 min-h-[42px] pl-8 pr-9 py-1.5 border rounded-xl cursor-text transition-all focus-within:border-[#E31C1C] focus-within:ring-1 focus-within:ring-[#E31C1C]/20 relative ${
+          invalid ? 'bg-rose-50/60 border-[#E31C1C]' : 'bg-[#FAFAF9] border-[#E3E1DC]'
+        }`}
+      >
+        <BookOpen size={13} aria-hidden="true" className="absolute left-3 top-[14px] text-slate-400 pointer-events-none" />
+        {selected.map((c) => (
+          <span key={c} className="inline-flex items-center gap-1 max-w-full bg-white border border-rose-200 text-[#E31C1C] text-[11px] font-black rounded-lg pl-2.5 pr-1 py-1">
+            <span className="truncate">{c}</span>
+            <button
+              type="button"
+              onClick={() => toggle(c)}
+              aria-label={`Remove ${c}`}
+              className="w-4 h-4 rounded flex items-center justify-center hover:bg-rose-100 cursor-pointer"
             >
-              {c}
-            </li>
-          ))}
-        </ul>
+              <X size={11} strokeWidth={3} />
+            </button>
+          </span>
+        ))}
+        <input
+          ref={inputRef}
+          id={id}
+          role="combobox"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={open && active >= 0 ? `${listId}-${active}` : undefined}
+          aria-invalid={invalid || undefined}
+          autoComplete="off"
+          placeholder={selected.length ? 'Add another course…' : 'Select one or more courses'}
+          className="flex-1 min-w-[140px] bg-transparent py-1 text-xs font-semibold text-slate-700 placeholder-slate-400 focus:outline-none"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setOpen(true);
+            setActive(e.target.value.trim() ? 0 : -1);
+          }}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onKeyDown={onKeyDown}
+        />
+        <ChevronDown
+          size={15}
+          aria-hidden="true"
+          className={`absolute right-3 top-[13px] text-slate-400 pointer-events-none transition-transform ${open ? 'rotate-180' : ''}`}
+        />
+      </div>
+
+      {open && (
+        <div className="absolute left-0 right-0 top-full mt-1 bg-white border border-[#E3E1DC] rounded-xl shadow-lg z-20 overflow-hidden">
+          <ul
+            ref={listRef}
+            id={listId}
+            role="listbox"
+            aria-multiselectable="true"
+            aria-label="Courses"
+            className="max-h-60 overflow-y-auto py-1 relative"
+          >
+            {rows.length === 0 && (
+              <li className="px-4 py-3 text-xs font-semibold text-slate-400">No course found</li>
+            )}
+            {rows.map((row, i) => {
+              const on = !row.add && isPicked(row.label);
+              return (
+                <li
+                  key={row.add ? '__add' : row.label}
+                  id={`${listId}-${i}`}
+                  data-row={i}
+                  role="option"
+                  aria-selected={on}
+                  onMouseDown={(e) => e.preventDefault()} // keep focus in the input so the click lands
+                  onClick={() => pickRow(row)}
+                  className={`flex items-center gap-3 px-4 py-2.5 text-xs font-semibold cursor-pointer transition-colors ${
+                    i === active ? 'bg-rose-50' : 'hover:bg-rose-50'
+                  } ${on ? 'text-[#E31C1C]' : 'text-slate-700'}`}
+                >
+                  {row.add ? (
+                    <>
+                      <span aria-hidden="true" className="w-4 h-4 rounded-[5px] border-2 border-dashed border-slate-300 flex items-center justify-center shrink-0">
+                        <Plus size={10} strokeWidth={3} className="text-slate-500" />
+                      </span>
+                      <span>Add “<b className="font-black">{row.label}</b>” as a new course</span>
+                    </>
+                  ) : (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className={`w-4 h-4 rounded-[5px] border-2 flex items-center justify-center shrink-0 transition-colors ${
+                          on ? 'bg-[#E31C1C] border-[#E31C1C]' : 'bg-white border-slate-300'
+                        }`}
+                      >
+                        {on && <Check size={11} strokeWidth={3.5} className="text-white" />}
+                      </span>
+                      <span className={on ? 'font-black' : ''}>{row.label}</span>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="flex items-center justify-between gap-2 border-t border-[#EBEAE6] bg-[#FAF9F6] px-4 py-2">
+            <span className="text-[11px] font-bold text-slate-500">
+              {selected.length ? `${selected.length} course${selected.length > 1 ? 's' : ''} selected` : 'Tick all the courses they asked about'}
+            </span>
+            <span className="flex items-center gap-1">
+              {selected.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => { onChange(''); inputRef.current?.focus(); }}
+                  className="text-[11px] font-black text-slate-500 hover:text-slate-800 px-2 py-1 rounded-lg cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => { setOpen(false); setQuery(''); }}
+                className="text-[11px] font-black text-white bg-slate-800 hover:bg-slate-900 px-3 py-1 rounded-lg cursor-pointer"
+              >
+                Done
+              </button>
+            </span>
+          </div>
+        </div>
       )}
     </div>
+  );
+}
+
+// A titled group of fields inside the step 2 card, so the form reads as three short parts
+function FormSection({ n, title, hint, children }) {
+  return (
+    <section className="pt-5 first:pt-0 border-t first:border-t-0 border-[#EFEDE8]">
+      <div className="flex items-baseline gap-2.5 mb-3.5">
+        <span aria-hidden="true" className="w-5 h-5 shrink-0 rounded-full bg-slate-800 text-white text-[10px] font-black flex items-center justify-center translate-y-[-1px]">
+          {n}
+        </span>
+        <div>
+          <h3 className="text-sm font-black text-slate-800">{title}</h3>
+          {hint && <p className="text-[11px] font-semibold text-slate-500 mt-0.5">{hint}</p>}
+        </div>
+      </div>
+      {children}
+    </section>
   );
 }
 
@@ -445,11 +565,11 @@ export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, exist
   }, [step, saved]);
 
   const phoneDigits = cleanPhone(form.contact);
-  const courseKey = form.course.trim();
+  const courseKey = joinCourses(splitCourses(form.course));
   // Same number already on file: the lead with the same course first (the server refuses that pair), then newest
   const duplicates = useMemo(() => {
     if (phoneDigits.length !== 10 || !Array.isArray(existingLeads)) return [];
-    const sameCourse = (l) => (courseKey && (l.course || '').trim() === courseKey ? 1 : 0);
+    const sameCourse = (l) => (courseKey && joinCourses(splitCourses(l.course)) === courseKey ? 1 : 0);
     return existingLeads
       .filter((l) => l && (l._id || l.id) !== editingId && cleanPhone(l.phone) === phoneDigits)
       .sort((a, b) => (sameCourse(b) - sameCourse(a))
@@ -538,7 +658,7 @@ export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, exist
       area: form.area.trim(),
       source: form.source,
       sourceDetail: SOURCE_DETAIL[form.source] ? form.sourceDetail.trim() : '',
-      course: form.course.trim(),
+      course: joinCourses(splitCourses(form.course)),
       leadType: form.leadType,
       counsellor: form.counsellor || DEFAULT_COUNSELLOR,
       date: form.date || todayYMD(),
@@ -687,7 +807,7 @@ export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, exist
 
   /* ---------- Step 2: lead details ---------- */
   const dupe = duplicates[0];
-  const dupeBlocksSave = Boolean(!isEdit && dupe && courseKey && (dupe.course || '').trim() === courseKey);
+  const dupeBlocksSave = Boolean(!isEdit && dupe && courseKey && joinCourses(splitCourses(dupe.course)) === courseKey);
 
   return (
     <form ref={rootRef} onSubmit={handleSave} noValidate className="max-w-4xl mx-auto">
@@ -720,180 +840,183 @@ export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, exist
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4">
-          <Field id="lead-name" label="Full name" required>
-            <input
-              id="lead-name"
-              ref={nameRef}
-              className={inputCls(bad('name'))}
-              aria-invalid={bad('name') || undefined}
-              placeholder="Student's full name"
-              autoComplete="off"
-              autoCapitalize="words"
-              value={form.name}
-              onChange={(e) => set('name', e.target.value)}
-            />
-          </Field>
-
-          <Field id="lead-contact" label="Mobile number" required>
-            <div className="relative">
-              <Phone size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+        <FormSection n={1} title="Student details" hint="Who enquired and how to reach them.">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-4">
+            <Field id="lead-name" label="Full name" required>
               <input
-                id="lead-contact"
-                type="tel"
-                inputMode="numeric"
+                id="lead-name"
+                ref={nameRef}
+                className={inputCls(bad('name'))}
+                aria-invalid={bad('name') || undefined}
+                placeholder="Student's full name"
                 autoComplete="off"
-                className={inputCls(bad('contact'), 'pl-8 pr-4')}
-                aria-invalid={bad('contact') || undefined}
-                aria-describedby={dupe ? 'lead-dupe' : undefined}
-                placeholder="10-digit mobile"
-                value={form.contact}
-                onChange={(e) => setPhone(e.target.value)}
+                autoCapitalize="words"
+                value={form.name}
+                onChange={(e) => set('name', e.target.value)}
               />
-            </div>
-          </Field>
-
-          {dupe && (
-            <div
-              id="lead-dupe"
-              role="status"
-              className="sm:col-span-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800"
-            >
-              <TriangleAlert size={14} aria-hidden="true" className="shrink-0 mt-px" />
-              <p>
-                This number is already registered: <b className="font-black">{dupe.name}</b>, enquired{' '}
-                {formatDate(dupe.date || dupe.createdAt)}
-                {dupe.course ? ` for ${dupe.course}` : ''} ({isAdmitted(dupe) ? 'admission done' : 'open lead'}).
-                {dupeBlocksSave && ' A second lead for the same course can’t be saved, so update that lead from Saved Leads instead.'}
-                {duplicates.length > 1 && ` ${duplicates.length - 1} more lead${duplicates.length > 2 ? 's' : ''} with this number.`}
-              </p>
-            </div>
-          )}
-
-          <Field id="lead-alternateContact" label="Alternate number" optional>
-            <div className="relative">
-              <Phone size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <input
-                id="lead-alternateContact"
-                type="tel"
-                inputMode="numeric"
-                autoComplete="off"
-                className={inputCls(false, 'pl-8 pr-4')}
-                placeholder="10-digit mobile"
-                value={form.alternateContact}
-                onChange={(e) => set('alternateContact', e.target.value.replace(/\D/g, '').slice(0, 10))}
-              />
-            </div>
-          </Field>
-
-          <Field id="lead-email" label="Email">
-            <div className="relative">
-              <Mail size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <input
-                id="lead-email"
-                type="email"
-                inputMode="email"
-                autoComplete="off"
-                className={inputCls(bad('email'), 'pl-8 pr-4')}
-                aria-invalid={bad('email') || undefined}
-                placeholder="student@example.com"
-                value={form.email}
-                onChange={(e) => set('email', e.target.value)}
-              />
-            </div>
-          </Field>
-
-          <Field id="lead-area" label="Area / City">
-            <div className="relative">
-              <MapPin size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <input
-                id="lead-area"
-                autoComplete="off"
-                className={inputCls(false, 'pl-8 pr-4')}
-                placeholder="e.g. Malviya Nagar"
-                value={form.area}
-                onChange={(e) => set('area', e.target.value)}
-              />
-            </div>
-          </Field>
-
-          <Field id="lead-course" label="Course interest" required>
-            <CourseCombobox id="lead-course" value={form.course} invalid={bad('course')} onChange={(v) => set('course', v)} />
-          </Field>
-        </div>
-
-        <fieldset>
-          <legend className={labelCls}>
-            Type of lead <span className="text-[#E31C1C]">*</span>
-          </legend>
-          <div className={`grid grid-cols-1 gap-2.5 ${typeOptions.length > 3 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
-            {typeOptions.map((t) => {
-              const on = form.leadType === t.value;
-              return (
-                <label
-                  key={t.value}
-                  className={`relative flex items-start gap-3 rounded-xl border-2 px-3.5 py-3 cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#E31C1C]/30 ${
-                    on ? t.on : bad('leadType') ? 'border-rose-300 bg-white' : 'border-[#E8E6E1] bg-white hover:border-slate-400'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="leadType"
-                    value={t.value}
-                    checked={on}
-                    onChange={() => set('leadType', t.value)}
-                    className="sr-only"
-                  />
-                  <span aria-hidden="true" className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${t.dot}`} />
-                  <span className="flex flex-col pr-5">
-                    <span className="text-sm font-black text-slate-800">{t.value}</span>
-                    <span className="text-[11px] font-semibold text-slate-500">{t.hint}</span>
-                  </span>
-                  {on && <Check size={14} strokeWidth={3} aria-hidden="true" className="absolute top-3 right-3 text-slate-700" />}
-                </label>
-              );
-            })}
+            </Field>
+            <Field id="lead-contact" label="Mobile number" required>
+              <div className="relative">
+                <Phone size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  id="lead-contact"
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  className={inputCls(bad('contact'), 'pl-8 pr-4')}
+                  aria-invalid={bad('contact') || undefined}
+                  aria-describedby={dupe ? 'lead-dupe' : undefined}
+                  placeholder="10-digit mobile"
+                  value={form.contact}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
+              </div>
+            </Field>
+            {dupe && (
+              <div
+                id="lead-dupe"
+                role="status"
+                className="sm:col-span-2 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs font-semibold text-amber-800"
+              >
+                <TriangleAlert size={14} aria-hidden="true" className="shrink-0 mt-px" />
+                <p>
+                  This number is already registered: <b className="font-black">{dupe.name}</b>, enquired{' '}
+                  {formatDate(dupe.date || dupe.createdAt)}
+                  {dupe.course ? ` for ${dupe.course}` : ''} ({isAdmitted(dupe) ? 'admission done' : 'open lead'}).
+                  {dupeBlocksSave && ' A second lead for the same course can’t be saved, so update that lead from Saved Leads instead.'}
+                  {duplicates.length > 1 && ` ${duplicates.length - 1} more lead${duplicates.length > 2 ? 's' : ''} with this number.`}
+                </p>
+              </div>
+            )}
+            <Field id="lead-alternateContact" label="Alternate number" optional>
+              <div className="relative">
+                <Phone size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  id="lead-alternateContact"
+                  type="tel"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  className={inputCls(false, 'pl-8 pr-4')}
+                  placeholder="10-digit mobile"
+                  value={form.alternateContact}
+                  onChange={(e) => set('alternateContact', e.target.value.replace(/\D/g, '').slice(0, 10))}
+                />
+              </div>
+            </Field>
+            <Field id="lead-email" label="Email" optional>
+              <div className="relative">
+                <Mail size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  id="lead-email"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="off"
+                  className={inputCls(bad('email'), 'pl-8 pr-4')}
+                  aria-invalid={bad('email') || undefined}
+                  placeholder="student@example.com"
+                  value={form.email}
+                  onChange={(e) => set('email', e.target.value)}
+                />
+              </div>
+            </Field>
+            <Field id="lead-area" label="Area / City" optional>
+              <div className="relative">
+                <MapPin size={13} aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                <input
+                  id="lead-area"
+                  autoComplete="off"
+                  className={inputCls(false, 'pl-8 pr-4')}
+                  placeholder="e.g. Malviya Nagar"
+                  value={form.area}
+                  onChange={(e) => set('area', e.target.value)}
+                />
+              </div>
+            </Field>
           </div>
-        </fieldset>
+        </FormSection>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <Field id="lead-date" label="Enquiry date">
-            <div className={bad('date') ? 'rounded-xl ring-2 ring-[#E31C1C]/40' : undefined}>
-              <DatePicker id="lead-date" value={form.date} onChange={(v) => set('date', v)} aria-invalid={bad('date') || undefined} />
+        <FormSection n={2} title="Course & interest" hint="Tick every course they asked about. One lead can have several.">
+          <div className="space-y-4">
+            <Field id="lead-course" label="Interested in" required>
+              <CourseMultiSelect id="lead-course" value={form.course} invalid={bad('course')} onChange={(v) => set('course', v)} />
+            </Field>
+            <fieldset>
+              <legend className={labelCls}>
+                Type of lead <span className="text-[#E31C1C]">*</span>
+              </legend>
+              <div className={`grid grid-cols-1 gap-2.5 ${typeOptions.length > 3 ? 'sm:grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}>
+                {typeOptions.map((t) => {
+                  const on = form.leadType === t.value;
+                  return (
+                    <label
+                      key={t.value}
+                      className={`relative flex items-start gap-3 rounded-xl border-2 px-3.5 py-3 cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#E31C1C]/30 ${
+                        on ? t.on : bad('leadType') ? 'border-rose-300 bg-white' : 'border-[#E8E6E1] bg-white hover:border-slate-400'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="leadType"
+                        value={t.value}
+                        checked={on}
+                        onChange={() => set('leadType', t.value)}
+                        className="sr-only"
+                      />
+                      <span aria-hidden="true" className={`mt-1 w-2.5 h-2.5 rounded-full shrink-0 ${t.dot}`} />
+                      <span className="flex flex-col pr-5">
+                        <span className="text-sm font-black text-slate-800">{t.value}</span>
+                        <span className="text-[11px] font-semibold text-slate-500">{t.hint}</span>
+                      </span>
+                      {on && <Check size={14} strokeWidth={3} aria-hidden="true" className="absolute top-3 right-3 text-slate-700" />}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
+          </div>
+        </FormSection>
+
+        <FormSection n={3} title="Follow-up" hint="When they came in, when to call next, and who handles them.">
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <Field id="lead-date" label="Enquiry date">
+                <div className={bad('date') ? 'rounded-xl ring-2 ring-[#E31C1C]/40' : undefined}>
+                  <DatePicker id="lead-date" value={form.date} onChange={(v) => set('date', v)} aria-invalid={bad('date') || undefined} />
+                </div>
+              </Field>
+              <Field id="lead-followUpDate" label="Next follow-up">
+                <div className={bad('followUpDate') ? 'rounded-xl ring-2 ring-[#E31C1C]/40' : undefined}>
+                  <DatePicker
+                    id="lead-followUpDate"
+                    value={form.followUpDate}
+                    onChange={(v) => set('followUpDate', v)}
+                    aria-invalid={bad('followUpDate') || undefined}
+                  />
+                </div>
+              </Field>
+              <Field id="lead-counsellor" label="Assigned counsellor">
+                <select
+                  id="lead-counsellor"
+                  className={inputCls()}
+                  value={form.counsellor}
+                  onChange={(e) => set('counsellor', e.target.value)}
+                >
+                  {counsellorOptions.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+              </Field>
             </div>
-          </Field>
-          <Field id="lead-followUpDate" label="Next follow-up">
-            <div className={bad('followUpDate') ? 'rounded-xl ring-2 ring-[#E31C1C]/40' : undefined}>
-              <DatePicker
-                id="lead-followUpDate"
-                value={form.followUpDate}
-                onChange={(v) => set('followUpDate', v)}
-                aria-invalid={bad('followUpDate') || undefined}
+            <Field id="lead-remarks" label="Remarks / notes">
+              <textarea
+                id="lead-remarks"
+                rows={3}
+                className={`${inputCls()} resize-y`}
+                placeholder="Budget, preferred timing, questions asked…"
+                value={form.remarks}
+                onChange={(e) => set('remarks', e.target.value)}
               />
-            </div>
-          </Field>
-          <Field id="lead-counsellor" label="Assigned counsellor">
-            <select
-              id="lead-counsellor"
-              className={inputCls()}
-              value={form.counsellor}
-              onChange={(e) => set('counsellor', e.target.value)}
-            >
-              {counsellorOptions.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </Field>
-        </div>
-
-        <Field id="lead-remarks" label="Remarks / notes">
-          <textarea
-            id="lead-remarks"
-            rows={3}
-            className={`${inputCls()} resize-y`}
-            placeholder="Budget, preferred timing, questions asked…"
-            value={form.remarks}
-            onChange={(e) => set('remarks', e.target.value)}
-          />
-        </Field>
+            </Field>
+          </div>
+        </FormSection>
       </div>
 
       {(check.message || serverError) && (
