@@ -284,10 +284,7 @@ export default function OfflineLeadDetailModal({
             {!enrolled && (
               <button
                 type="button"
-                onClick={() => {
-                  onClose();
-                  onEnrollLead(lead);
-                }}
+                onClick={() => onEnrollLead(lead)}
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#E31C1C] hover:bg-[#c81616] text-white text-xs font-black cursor-pointer transition-colors"
               >
                 <GraduationCap size={14} /> Mark as enrolled
@@ -295,10 +292,7 @@ export default function OfflineLeadDetailModal({
             )}
             <button
               type="button"
-              onClick={() => {
-                onClose();
-                onEditLead(lead);
-              }}
+              onClick={() => onEditLead(lead)}
               className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl border border-[#E8E6E1] bg-white hover:border-slate-400 text-slate-800 text-xs font-black cursor-pointer transition-colors"
             >
               <Pencil size={13} /> Edit details

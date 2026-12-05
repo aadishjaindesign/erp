@@ -3,11 +3,18 @@ import { Plus, List } from 'lucide-react';
 import AdmissionForm from './AdmissionForm';
 import RegisteredStudents from './RegisteredStudents';
 import { leadApi } from '../api/leadApi';
+import { useUrlState } from '../hooks/useUrlState';
 
 export default function AdmissionTab({ prefill = null, onPrefillUsed }) {
-  const [nestedTab, setNestedTab] = useState('new-admission'); // 'new-admission' | 'registered-students'
+  // Sub-tab lives in the URL (?adm=students | edit) so Back goes one step at a time
+  const { params: urlParams, push: pushUrl, back: backUrl } = useUrlState();
+  const adm = urlParams.get('adm');
+  const nestedTab = adm === 'students' ? 'registered-students' : 'new-admission'; // 'new-admission' | 'registered-students'
+  const setNestedTab = (key) => pushUrl({ adm: key === 'registered-students' ? 'students' : null });
   const [registeredStudents, setRegisteredStudents] = useState([]);
-  const [editingStudent, setEditingStudent] = useState(null);
+  const [editingStudentState, setEditingStudent] = useState(null);
+  // Editing only while the URL says so: Back from the edit form drops it
+  const editingStudent = adm === 'edit' ? editingStudentState : null;
   // Lead handed over by "Enroll now" in Offline Leads: fills the new admission form once
   const [leadPrefill, setLeadPrefill] = useState(prefill);
 
@@ -52,7 +59,7 @@ export default function AdmissionTab({ prefill = null, onPrefillUsed }) {
             ...prev.filter(s => s.id !== editingStudent.id)
           ]);
           setEditingStudent(null);
-          setNestedTab('registered-students');
+          backUrl({ adm: 'students' });
           alert('Student information successfully updated!');
         } else {
           alert('Failed to update student: ' + (response?.message || 'Unknown error'));
@@ -80,12 +87,12 @@ export default function AdmissionTab({ prefill = null, onPrefillUsed }) {
   const handleEditStudent = (student) => {
     setLeadPrefill(null);
     setEditingStudent(student);
-    setNestedTab('new-admission');
+    pushUrl({ adm: 'edit' });
   };
 
   const handleCancelEdit = () => {
     setEditingStudent(null);
-    setNestedTab('registered-students');
+    backUrl({ adm: 'students' });
   };
 
   const handleDeleteStudent = async (studentId) => {

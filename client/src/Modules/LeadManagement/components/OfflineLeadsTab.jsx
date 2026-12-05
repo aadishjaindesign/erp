@@ -1,25 +1,29 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   UserPlus,
   Pencil,
-  List,
   Filter,
   Check,
   Search,
   X,
-  LayoutDashboard,
   Copy,
   GraduationCap,
   Calendar,
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
 } from 'lucide-react';
 import OfflineLeadForm from './OfflineLeadForm';
 import OfflineLeadDashboard from './OfflineLeadDashboard';
 import OfflineLeadDetailModal from './OfflineLeadDetailModal';
+import { useUrlState } from '../hooks/useUrlState';
 import { leadService } from '../services/leadService';
 import { formatDate } from '../../../utils/dateUtils';
 import { COURSES } from '../../../constants/Courses';
 import {
   addDaysISO,
+  COUNSELLORS,
   getCounsellorName,
   getLeadDay,
   getLeadRemarks,
@@ -28,6 +32,8 @@ import {
   isEnrolledLead,
   lastDayOfMonth,
   monthLabel,
+  monthShort,
+  parseISO,
   prevMonthKey,
   splitCourses,
   toDayISO,
@@ -84,13 +90,30 @@ const isOfflineLead = (l) => {
   return !ONLINE_SOURCES.includes(src);
 };
 
-export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead }) {
+export default function OfflineLeadsTab({
+  leads = [],
+  refreshLeads,
+  onEnrollLead,
+  onBack,
+  admissionOpen = false,
+  admissionContent = null,
+}) {
   const today = todayISO();
   const curMonth = today.slice(0, 7);
 
-  const [nestedTab, setNestedTab] = useState('dashboard'); // 'dashboard' | 'new-lead' | 'saved-leads'
-  const [editingLead, setEditingLead] = useState(null);
-  const [detailLeadId, setDetailLeadId] = useState(null);
+  // The open screen lives in the URL so Back (browser or page) goes back one step at a time:
+  //   ?view=saved-leads | new-lead | admission   (none = Dashboard)
+  //   &edit=<lead id>  editing that lead        &lead=<lead id>  its detail popup is open
+  const { params: urlParams, push: pushUrl, replace: replaceUrl, back: backUrl } = useUrlState();
+  const urlView = urlParams.get('view');
+  const nestedTab = urlView === 'saved-leads' || urlView === 'new-lead' ? urlView : 'dashboard';
+  const editLeadId = nestedTab === 'new-lead' ? urlParams.get('edit') : null;
+  const detailLeadId = urlParams.get('lead');
+
+  const setNestedTab = (key) =>
+    pushUrl({ view: key === 'dashboard' ? null : key, edit: null, lead: null, step: null, adm: null });
+  const openLeadDetail = (id) => pushUrl({ lead: id });
+  const closeLeadDetail = () => backUrl({ lead: null });
 
   // Shared date/month range filters
   const [month, setMonth] = useState(curMonth);
@@ -102,6 +125,7 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
   const [selectedSourceFilters, setSelectedSourceFilters] = useState(['All']);
   const [statusFilter, setStatusFilter] = useState(''); // '' | 'open' | 'enrolled'
   const [typeFilter, setTypeFilter] = useState(''); // '' | 'Hot' | 'Warm' | 'Cold'
+  const [counsellorFilter, setCounsellorFilter] = useState(''); // '' = all counsellors
   const [courseFilter, setCourseFilter] = useState('');
   const [expandedRemarkId, setExpandedRemarkId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -221,6 +245,10 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
       list = list.filter((l) => isEnrolledLead(l));
     }
 
+    if (counsellorFilter) {
+      list = list.filter((l) => getCounsellorName(l) === counsellorFilter);
+    }
+
     if (typeFilter) {
       list = list.filter((l) => String(l.leadType || 'Cold').toLowerCase() === typeFilter.toLowerCase());
     }
@@ -248,7 +276,44 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
 
     const getActivityTime = (l) => new Date(l.updatedAt || l.createdAt || l.date || 0).getTime();
     return [...list].sort((a, b) => getActivityTime(b) - getActivityTime(a));
-  }, [rangeLeads, selectedSourceFilters, statusFilter, typeFilter, courseFilter, searchQuery]);
+  }, [rangeLeads, selectedSourceFilters, statusFilter, typeFilter, courseFilter, counsellorFilter, searchQuery]);
+
+  // Lead being edited, rebuilt from ?edit= so it survives Back / Forward
+  const editingLead = useMemo(() => {
+    if (!editLeadId) return null;
+    const lead = leads.find((l) => (l._id || l.id) === editLeadId);
+    if (!lead) return null;
+    return {
+      ...lead,
+      id: lead._id || lead.id,
+      contact: lead.phone,
+      alternateContact: lead.alternatePhone || '',
+      email: lead.email || '',
+      area: lead.area || '',
+      source: lead.source,
+      sourceDetail: lead.sourceDetail || '',
+      counsellor: getCounsellorName(lead),
+      leadType: lead.leadType || 'Cold',
+      remarks: getLeadRemarks(lead),
+      date: toDayISO(lead.date || lead.createdAt) || today,
+      followUpDate: toDayISO(lead.followUpDate),
+    };
+  }, [leads, editLeadId, today]);
+
+  // Counts shown on the Lead status and Counsellor filter chips (all leads in the selected period)
+  const statusCounts = useMemo(() => {
+    const closed = rangeLeads.filter(isEnrolledLead).length;
+    return { '': rangeLeads.length, open: rangeLeads.length - closed, enrolled: closed };
+  }, [rangeLeads]);
+
+  const counsellorCounts = useMemo(() => {
+    const map = Object.fromEntries(COUNSELLORS.map((c) => [c, 0]));
+    rangeLeads.forEach((l) => {
+      const c = getCounsellorName(l);
+      map[c] = (map[c] || 0) + 1;
+    });
+    return map;
+  }, [rangeLeads]);
 
   const detailLead = useMemo(() => {
     if (!detailLeadId) return null;
@@ -301,8 +366,7 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
     }
 
     if (editingLead) {
-      setEditingLead(null);
-      setNestedTab('saved-leads');
+      backUrl({ view: 'saved-leads', edit: null, step: null });
       showToast('Lead updated');
     } else {
       showToast(`Lead saved: ${savedLead?.name || leadData.name}`);
@@ -315,35 +379,23 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
     setStatusFilter('');
     setTypeFilter('');
     setCourseFilter('');
+    setCounsellorFilter('');
     setSearchQuery('');
     setNestedTab('saved-leads');
   };
 
+  // Edit from the detail popup replaces the popup's step, so Back from the form returns to the list
   const handleEditLead = (lead) => {
-    const extractedRemarks = getLeadRemarks(lead);
-    setEditingLead({
-      ...lead,
-      id: lead._id || lead.id,
-      contact: lead.phone,
-      alternateContact: lead.alternatePhone || '',
-      email: lead.email || '',
-      area: lead.area || '',
-      source: lead.source,
-      sourceDetail: lead.sourceDetail || '',
-      counsellor: getCounsellorName(lead),
-      leadType: lead.leadType || 'Cold',
-      remarks: extractedRemarks,
-      date: toDayISO(lead.date || lead.createdAt) || today,
-      followUpDate: toDayISO(lead.followUpDate),
-    });
-    setNestedTab('new-lead');
+    const id = lead._id || lead.id;
+    const go = detailLeadId ? replaceUrl : pushUrl;
+    go({ view: 'new-lead', edit: id, lead: null, step: null });
   };
 
   const handleDeleteLead = async (id, skipConfirm = false) => {
     if (!skipConfirm && !window.confirm('Are you sure you want to delete this lead?')) return;
     try {
       await leadService.deleteLead(id);
-      if (detailLeadId === id) setDetailLeadId(null);
+      if (detailLeadId === id) closeLeadDetail();
       if (typeof refreshLeads === 'function') {
         await refreshLeads(true);
       }
@@ -435,153 +487,292 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
   };
 
   const handleCancelEdit = () => {
-    setEditingLead(null);
-    setNestedTab('saved-leads');
+    backUrl({ view: 'saved-leads', edit: null, step: null });
   };
 
-  const navTabs = [
-    {
-      key: 'dashboard',
-      Icon: LayoutDashboard,
-      title: 'Dashboard',
-      hint: 'Conversion & follow-ups',
-      solid: 'bg-[#0D0D0D]',
-      tint: 'bg-[#F4F2EE] group-hover:bg-[#ECE9E3]',
-      iconColor: '#0D0D0D',
-    },
-    {
-      key: 'new-lead',
-      Icon: editingLead ? Pencil : UserPlus,
-      title: editingLead ? 'Edit Lead' : 'New Offline Lead',
-      hint: editingLead ? 'Update the saved details' : 'Add a new enquiry',
-      solid: 'bg-[#E31C1C]',
-      tint: 'bg-[#FFF0F0] group-hover:bg-[#FFE4E4]',
-      iconColor: '#E31C1C',
-    },
-    {
-      key: 'saved-leads',
-      Icon: List,
-      title: 'Saved Leads',
-      hint: 'View, search and edit',
-      count: savedLeads.length,
-      solid: 'bg-[#0D0D0D]',
-      tint: 'bg-[#F4F2EE] group-hover:bg-[#ECE9E3]',
-      iconColor: '#0D0D0D',
-    },
+  // Which view the header highlights: Admission form wins, then the lead desk's own tab
+  const currentView = admissionOpen ? 'admission' : nestedTab;
+
+  const viewTabs = [
+    { key: 'dashboard', label: 'Dashboard' },
+    { key: 'saved-leads', label: 'Saved leads', count: savedLeads.length },
+    { key: 'admission', label: 'Admission form' },
   ];
 
+  const openView = (key) => setNestedTab(key);
+
+  const openNewLead = () => setNestedTab('new-lead');
+
+  // Period picker (Dashboard & Saved leads only)
+  const showPeriod = currentView === 'dashboard' || currentView === 'saved-leads';
+  const isMonthKey = /^\d{4}-\d{2}$/.test(month);
+  const baseMonth = isMonthKey ? month : (fromDate || today).slice(0, 7);
+  const nextMonthKey = (k) => addDaysISO(lastDayOfMonth(k), 1).slice(0, 7);
+  const canStepNext = !isMonthKey || month < curMonth;
+
+  const stepMonth = (dir) => {
+    if (!isMonthKey) {
+      applyMonthSelection(month === 'all' ? curMonth : baseMonth);
+      return;
+    }
+    if (dir > 0 && !canStepNext) return;
+    applyMonthSelection(dir < 0 ? prevMonthKey(month) : nextMonthKey(month));
+  };
+
+  const shortDay = (iso) => {
+    const d = parseISO(iso);
+    return { day: d.getDate(), mon: d.toLocaleString('en-IN', { month: 'short' }) };
+  };
+  const periodTitle = month === 'all' ? 'All time' : isMonthKey ? monthLabel(month) : 'Custom range';
+  const periodSub = (() => {
+    if (month === 'all' || !fromDate || !toDate) return '';
+    const f = shortDay(fromDate);
+    const t = shortDay(toDate);
+    return fromDate.slice(0, 7) === toDate.slice(0, 7) ? `${f.day}–${t.day} ${t.mon}` : `${f.day} ${f.mon} – ${t.day} ${t.mon}`;
+  })();
+
+  const [periodOpen, setPeriodOpen] = useState(false);
+  const periodRef = useRef(null);
+  useEffect(() => {
+    if (!periodOpen) return undefined;
+    const onDown = (e) => {
+      if (periodRef.current && !periodRef.current.contains(e.target)) setPeriodOpen(false);
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') setPeriodOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [periodOpen]);
+  useEffect(() => {
+    if (!showPeriod) setPeriodOpen(false);
+  }, [showPeriod]);
+
   return (
-    <div className="space-y-6">
-      {/* 3-Tile Nested Navigation */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 lg:gap-3 w-full max-w-4xl">
-        {navTabs.map(({ key, Icon, title, hint, count, solid, tint, iconColor }) => {
-          const active = nestedTab === key;
-          return (
+    <div className="space-y-3">
+      {/* One-line header: back, title, view tabs, period picker, New lead, profile */}
+      <div className="bg-white border border-[#E8E6E1] rounded-2xl shadow-xs px-3 py-2.5 sm:px-4 flex flex-wrap items-center gap-x-3 gap-y-2.5">
+        <div className="flex items-center gap-3 min-w-0">
+          {onBack && (
             <button
-              key={key}
               type="button"
-              aria-pressed={active}
-              onClick={() => {
-                setNestedTab(key);
-                setEditingLead(null);
-              }}
-              className="group block rounded-2xl text-left cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-slate-900"
+              onClick={onBack}
+              title="Back"
+              aria-label="Back"
+              className="w-8 h-8 rounded-lg border border-[#E8E6E1] bg-white hover:bg-[#F4F2EE] text-slate-700 flex items-center justify-center cursor-pointer transition-colors shrink-0"
             >
-              <span
-                className={`flex h-full items-center gap-2.5 lg:gap-3 rounded-2xl px-3 py-3 lg:px-4 lg:py-3.5 transition-[translate,box-shadow,background-color,color] duration-300 ease-out group-hover:-translate-y-1 group-hover:shadow-lg motion-reduce:transition-none motion-reduce:group-hover:translate-y-0 ${
-                  active ? `${solid} text-white shadow-lg` : `${tint} text-slate-900 shadow-sm`
+              <ArrowLeft size={16} />
+            </button>
+          )}
+          <h1 className="text-lg font-black text-slate-900 tracking-tight">Leads</h1>
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Lead views"
+          className="flex items-center gap-0.5 bg-[#F1F0EC] rounded-xl p-1 overflow-x-auto hide-scrollbar max-w-full"
+        >
+          {viewTabs.map(({ key, label, count }) => {
+            const active = currentView === key;
+            return (
+              <button
+                key={key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => openView(key)}
+                className={`shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black whitespace-nowrap cursor-pointer transition-colors ${
+                  active ? 'bg-[#0D0D0D] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
                 }`}
               >
-                <span className="w-8 h-8 lg:w-10 lg:h-10 rounded-xl bg-white shadow-sm flex items-center justify-center shrink-0">
-                  <Icon className="w-4 h-4 lg:w-5 lg:h-5" style={{ color: iconColor }} strokeWidth={2.5} aria-hidden="true" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-[13px] lg:text-[15px] font-black leading-tight">{title}</span>
-                  <span className={`hidden sm:block text-[11px] lg:text-xs font-semibold leading-snug mt-0.5 ${active ? 'text-white/85' : 'text-slate-600'}`}>
-                    {hint}
-                  </span>
-                </span>
+                {label}
                 {count !== undefined && (
-                  <span className="text-xl lg:text-3xl font-black leading-none tabular-nums shrink-0">{count}</span>
+                  <span
+                    className={`px-1.5 py-px rounded-md text-[10px] tabular-nums ${
+                      active ? 'bg-white/20 text-white' : 'bg-white text-slate-600 border border-[#E8E6E1]'
+                    }`}
+                  >
+                    {count}
+                  </span>
                 )}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+              </button>
+            );
+          })}
+        </div>
 
-      {/* Global Month / Date Range Filter Strip (Dashboard & Saved Leads) */}
-      {nestedTab !== 'new-lead' && (
-        <div className="flex flex-wrap items-end gap-3 bg-[#FAF9F6] border border-[#E8E6E1] rounded-2xl p-3.5">
-          <label className="flex flex-col gap-1 text-[11px] font-black text-slate-500 uppercase tracking-wider min-w-[165px]">
-            <span className="inline-flex items-center gap-1">
-              <Calendar size={11} /> Month
-            </span>
-            <select
-              value={month}
-              onChange={(e) => applyMonthSelection(e.target.value)}
-              className="bg-white border border-[#E8E6E1] focus:border-[#E31C1C] focus:outline-none rounded-xl px-3 py-2 text-xs font-bold text-slate-800"
-            >
-              {availableMonths.map((m) => (
-                <option key={m} value={m}>
-                  {monthLabel(m)}
-                </option>
-              ))}
-              <option value="all">All time</option>
-              <option value="custom">Custom range</option>
-            </select>
-          </label>
+        <div className="flex items-center gap-2 sm:gap-3 ml-auto flex-wrap justify-end">
+          {showPeriod && (
+            <div className="relative flex items-center gap-1" ref={periodRef}>
+              <button
+                type="button"
+                onClick={() => stepMonth(-1)}
+                title="Previous month"
+                aria-label="Previous month"
+                className="w-8 h-8 rounded-lg border border-[#E8E6E1] bg-white hover:bg-[#F4F2EE] text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPeriodOpen((o) => !o)}
+                aria-expanded={periodOpen}
+                aria-haspopup="dialog"
+                title="Pick a month or a date range"
+                className={`h-8 inline-flex items-center gap-2 px-3 rounded-lg border bg-white text-xs whitespace-nowrap cursor-pointer transition-colors ${
+                  periodOpen ? 'border-slate-400' : 'border-[#E8E6E1] hover:border-slate-400'
+                }`}
+              >
+                <Calendar size={13} className="text-slate-500" />
+                <span className="font-black text-slate-900">{periodTitle}</span>
+                {periodSub && <span className="font-semibold text-slate-500 hidden sm:inline">· {periodSub}</span>}
+              </button>
+              <button
+                type="button"
+                onClick={() => stepMonth(1)}
+                disabled={!canStepNext}
+                title="Next month"
+                aria-label="Next month"
+                className="w-8 h-8 rounded-lg border border-[#E8E6E1] bg-white hover:bg-[#F4F2EE] text-slate-700 flex items-center justify-center cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-white"
+              >
+                <ChevronRight size={15} />
+              </button>
 
-          <label className="flex flex-col gap-1 text-[11px] font-black text-slate-500 uppercase tracking-wider min-w-[140px]">
-            From date
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => {
-                const nextFrom = e.target.value;
-                setMonth('custom');
-                if (nextFrom && toDate && nextFrom > toDate) {
-                  setFromDate(toDate);
-                  setToDate(nextFrom);
-                } else {
-                  setFromDate(nextFrom);
-                }
-              }}
-              className="bg-white border border-[#E8E6E1] focus:border-[#E31C1C] focus:outline-none rounded-xl px-3 py-2 text-xs font-bold text-slate-800"
-            />
-          </label>
+              {periodOpen && (
+                <div
+                  role="dialog"
+                  aria-label="Pick a period"
+                  className="absolute right-0 sm:right-auto sm:left-1/2 sm:-translate-x-1/2 top-full mt-2 z-40 w-72 bg-white border border-[#E8E6E1] rounded-2xl shadow-xl p-3.5 space-y-3"
+                >
+                  <div>
+                    <div className="text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Month</div>
+                    <div className="grid grid-cols-3 gap-1.5 max-h-36 overflow-y-auto">
+                      {availableMonths.map((m) => {
+                        const on = month === m;
+                        return (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => {
+                              applyMonthSelection(m);
+                              setPeriodOpen(false);
+                            }}
+                            className={`px-2 py-1.5 rounded-lg text-[11px] font-black border cursor-pointer transition-colors ${
+                              on
+                                ? 'bg-[#E31C1C] border-[#E31C1C] text-white'
+                                : 'bg-white border-[#E8E6E1] text-slate-700 hover:border-slate-400'
+                            }`}
+                          >
+                            {monthShort(m)} {m.slice(2, 4)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
-          <label className="flex flex-col gap-1 text-[11px] font-black text-slate-500 uppercase tracking-wider min-w-[140px]">
-            To date
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => {
-                const nextTo = e.target.value;
-                setMonth('custom');
-                if (fromDate && nextTo && fromDate > nextTo) {
-                  setFromDate(nextTo);
-                  setToDate(fromDate);
-                } else {
-                  setToDate(nextTo);
-                }
-              }}
-              className="bg-white border border-[#E8E6E1] focus:border-[#E31C1C] focus:outline-none rounded-xl px-3 py-2 text-xs font-bold text-slate-800"
-            />
-          </label>
+                  <div className="flex gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyMonthSelection(curMonth);
+                        setPeriodOpen(false);
+                      }}
+                      className="flex-1 px-2 py-1.5 rounded-lg border border-[#E8E6E1] bg-white hover:border-slate-400 text-[11px] font-black text-slate-700 cursor-pointer"
+                    >
+                      This month
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyMonthSelection('all');
+                        setPeriodOpen(false);
+                      }}
+                      className={`flex-1 px-2 py-1.5 rounded-lg border text-[11px] font-black cursor-pointer ${
+                        month === 'all'
+                          ? 'bg-[#0D0D0D] border-[#0D0D0D] text-white'
+                          : 'bg-white border-[#E8E6E1] hover:border-slate-400 text-slate-700'
+                      }`}
+                    >
+                      All time
+                    </button>
+                  </div>
+
+                  <div className="border-t border-[#F0EEEA] pt-3">
+                    <div className="text-[10px] font-black text-slate-500 uppercase tracking-wider mb-1.5">Custom range</div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="flex flex-col gap-1 text-[10px] font-bold text-slate-500">
+                        From
+                        <input
+                          type="date"
+                          value={fromDate}
+                          onChange={(e) => {
+                            const nextFrom = e.target.value;
+                            setMonth('custom');
+                            if (nextFrom && toDate && nextFrom > toDate) {
+                              setFromDate(toDate);
+                              setToDate(nextFrom);
+                            } else {
+                              setFromDate(nextFrom);
+                            }
+                          }}
+                          className="bg-white border border-[#E8E6E1] focus:border-[#E31C1C] focus:outline-none rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1 text-[10px] font-bold text-slate-500">
+                        To
+                        <input
+                          type="date"
+                          value={toDate}
+                          onChange={(e) => {
+                            const nextTo = e.target.value;
+                            setMonth('custom');
+                            if (fromDate && nextTo && fromDate > nextTo) {
+                              setFromDate(nextTo);
+                              setToDate(fromDate);
+                            } else {
+                              setToDate(nextTo);
+                            }
+                          }}
+                          className="bg-white border border-[#E8E6E1] focus:border-[#E31C1C] focus:outline-none rounded-lg px-2 py-1.5 text-[11px] font-bold text-slate-800"
+                        />
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           <button
             type="button"
-            onClick={() => applyMonthSelection(curMonth)}
-            className="px-3.5 py-2 rounded-xl border border-[#E8E6E1] bg-white hover:border-slate-400 text-xs font-black text-slate-700 cursor-pointer transition-colors"
+            onClick={openNewLead}
+            className={`h-8 inline-flex items-center gap-1.5 px-3.5 rounded-lg text-white text-xs font-black cursor-pointer transition-colors shadow-sm ${
+              currentView === 'new-lead' ? 'bg-[#a81212]' : 'bg-[#E31C1C] hover:bg-[#c81616]'
+            }`}
           >
-            This month
+            {editingLead && currentView === 'new-lead' ? <Pencil size={13} /> : <Plus size={14} strokeWidth={3} />}
+            {editingLead && currentView === 'new-lead' ? 'Editing lead' : 'New lead'}
           </button>
+
+          <div className="hidden sm:flex items-center gap-2 pl-3 border-l border-[#E8E6E1]">
+            <div className="w-8 h-8 rounded-full bg-[#E31C1C] text-white font-black text-xs flex items-center justify-center shrink-0">
+              AJ
+            </div>
+            <div className="hidden sm:flex flex-col">
+              <span className="text-slate-900 text-xs font-black leading-tight">Addish Jain</span>
+              <span className="text-[#E31C1C] text-[9px] font-black tracking-wider uppercase">Admin</span>
+            </div>
+          </div>
         </div>
-      )}
+      </div>
 
       {/* Active View */}
-      {nestedTab === 'dashboard' ? (
+      {admissionOpen ? (
+        admissionContent
+      ) : nestedTab === 'dashboard' ? (
         <OfflineLeadDashboard
           allOfflineLeads={allOfflineLeads}
           filteredLeads={rangeLeads}
@@ -589,17 +780,14 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
           from={fromDate}
           to={toDate}
           onPickMonth={(m) => applyMonthSelection(m)}
-          onNewLead={() => {
-            setEditingLead(null);
-            setNestedTab('new-lead');
-          }}
-          onOpenLead={(l) => setDetailLeadId(l._id || l.id)}
+          onOpenLead={(l) => openLeadDetail(l._id || l.id)}
           onEnrollLead={onEnrollLead}
           onViewHotLeads={() => {
             setSelectedSourceFilters(['All']);
             setStatusFilter('open');
             setTypeFilter('Hot');
             setCourseFilter('');
+            setCounsellorFilter('');
             setSearchQuery('');
             setNestedTab('saved-leads');
           }}
@@ -634,10 +822,7 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setEditingLead(null);
-                  setNestedTab('new-lead');
-                }}
+                onClick={openNewLead}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E31C1C] hover:bg-[#c81616] text-white text-xs font-black cursor-pointer transition-colors"
               >
                 <UserPlus size={13} /> New lead
@@ -674,9 +859,78 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
             })}
           </div>
 
-          {/* Search + Status + Lead Type + Course Filters */}
+          {/* Lead status (Open / Closed) + Counsellor filters */}
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Lead</span>
+              <div role="radiogroup" aria-label="Filter by lead status" className="flex items-center gap-0.5 bg-[#F1F0EC] rounded-xl p-1">
+                {[
+                  { value: '', label: 'All' },
+                  { value: 'open', label: 'Open' },
+                  { value: 'enrolled', label: 'Closed', hint: 'Enrolled leads are closed' },
+                ].map((o) => {
+                  const on = statusFilter === o.value;
+                  return (
+                    <button
+                      key={o.value || 'all'}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      title={o.hint}
+                      onClick={() => setStatusFilter(o.value)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-black whitespace-nowrap cursor-pointer transition-colors ${
+                        on ? 'bg-[#0D0D0D] text-white shadow-sm' : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                      }`}
+                    >
+                      {o.label}
+                      <span className={`text-[10px] tabular-nums ${on ? 'text-white/70' : 'text-slate-400'}`}>
+                        {statusCounts[o.value]}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-[10px] font-black text-slate-500 uppercase tracking-wider">Counsellor</span>
+              <div role="radiogroup" aria-label="Filter by counsellor" className="flex flex-wrap items-center gap-1.5">
+                {['', ...Object.keys(counsellorCounts)].map((c) => {
+                  const on = counsellorFilter === c;
+                  const count = c ? counsellorCounts[c] : rangeLeads.length;
+                  return (
+                    <button
+                      key={c || 'all'}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      onClick={() => setCounsellorFilter(c)}
+                      className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-full border text-xs font-black whitespace-nowrap cursor-pointer transition-colors ${
+                        on
+                          ? 'border-[#E31C1C] bg-[#FFF0F0] text-[#E31C1C]'
+                          : 'border-[#E8E6E1] bg-white text-slate-700 hover:border-slate-400'
+                      }`}
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={`w-6 h-6 rounded-full flex items-center justify-center text-[9px] font-black ${
+                          on ? 'bg-[#E31C1C] text-white' : 'bg-[#F4F2EE] text-slate-600'
+                        }`}
+                      >
+                        {c ? c.split(/\s+/).map((w) => w[0]).join('').slice(0, 2).toUpperCase() : 'All'}
+                      </span>
+                      {c || 'All'}
+                      <span className={`text-[10px] tabular-nums ${on ? 'text-[#E31C1C]/70' : 'text-slate-400'}`}>{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Search + Lead Type + Course Filters */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-end">
-            <div className="lg:col-span-5 relative">
+            <div className="lg:col-span-6 relative">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-500 w-4 h-4" />
               <input
                 type="text"
@@ -699,19 +953,6 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
 
             <div className="lg:col-span-2">
               <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                aria-label="Filter by status"
-                className="w-full bg-white border border-[#E8E6E1] focus:border-[#E31C1C] focus:outline-none rounded-xl px-3 py-2.5 text-xs font-bold text-slate-700"
-              >
-                <option value="">Status: All</option>
-                <option value="open">Open</option>
-                <option value="enrolled">Enrolled (closed)</option>
-              </select>
-            </div>
-
-            <div className="lg:col-span-2">
-              <select
                 value={typeFilter}
                 onChange={(e) => setTypeFilter(e.target.value)}
                 aria-label="Filter by lead type"
@@ -724,7 +965,7 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
               </select>
             </div>
 
-            <div className="lg:col-span-3">
+            <div className="lg:col-span-4">
               <select
                 value={courseFilter}
                 onChange={(e) => setCourseFilter(e.target.value)}
@@ -761,7 +1002,7 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
                     return (
                       <div
                         key={id}
-                        onClick={() => setDetailLeadId(id)}
+                        onClick={() => openLeadDetail(id)}
                         className="p-4 space-y-2.5 cursor-pointer hover:bg-[#FAF9F6] transition-colors"
                       >
                         <div className="flex items-start justify-between gap-3">
@@ -774,6 +1015,7 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
                             >
                               {lead.phone}
                             </a>
+                            <span className="block text-[10px] font-bold text-slate-400">by {getCounsellorName(lead)}</span>
                           </div>
                           <div className="flex items-center gap-1.5 shrink-0">
                             <span
@@ -876,12 +1118,13 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
                     return (
                       <div
                         key={id}
-                        onClick={() => setDetailLeadId(id)}
+                        onClick={() => openLeadDetail(id)}
                         className="grid grid-cols-12 gap-2 px-5 py-3.5 border-b border-[#F0EEEA] last:border-b-0 hover:bg-[#FAF9F6] transition-colors items-center cursor-pointer"
                       >
                         <div className="col-span-2 min-w-0">
                           <span className="block text-xs font-bold text-slate-800 truncate">{lead.name}</span>
                           <span className="block text-[11px] font-semibold text-slate-500 truncate">{lead.phone}</span>
+                          <span className="block text-[10px] font-bold text-slate-400 truncate">by {getCounsellorName(lead)}</span>
                         </div>
 
                         <div className="col-span-2 min-w-0">
@@ -987,11 +1230,11 @@ export default function OfflineLeadsTab({ leads = [], refreshLeads, onEnrollLead
       {detailLead && (
         <OfflineLeadDetailModal
           lead={detailLead}
-          onClose={() => setDetailLeadId(null)}
+          onClose={closeLeadDetail}
           onChangeType={handleChangeLeadType}
           onChangeFollowUp={handleChangeFollowUp}
           onAddFollowUpLog={handleAddFollowUpLog}
-          onEnrollLead={onEnrollLead}
+          onEnrollLead={(l) => onEnrollLead(l, { replace: true })}
           onEditLead={handleEditLead}
           onDeleteLead={(id) => handleDeleteLead(id, true)}
         />

@@ -14,6 +14,8 @@ import MessageModal from '../components/MessageModal';
 import LeadConnectionSummary from '../components/LeadConnectionSummary';
 import AdmissionTab from '../components/AdmissionTab';
 import OfflineLeadsTab from '../components/OfflineLeadsTab';
+import { useUrlState, canGoBackInApp } from '../hooks/useUrlState';
+import { ROUTES } from '../../../constants/Routes';
 import { RefreshCw, PlusCircle, Bell, MoreVertical, ArrowLeft, Check, CheckCheck } from 'lucide-react';
 
 export default function LeadDashboard() {
@@ -92,33 +94,38 @@ export default function LeadDashboard() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [showNotifications]);
 
-  // Active tab state
+  // Active tab comes from the URL (?view=admission opens the Admission form), so Back goes one step at a time.
   // Website Leads tab is hidden for now (commented out below, not removed), so the page opens on Offline Leads.
   // const [activeTab, setActiveTab] = useState('online');
-  const [activeTab, setActiveTab] = useState('offlineLeads');
+  const { params: urlParams, push: pushUrl, replace: replaceUrl } = useUrlState();
+  const activeTab = urlParams.get('view') === 'admission' ? 'offline' : 'offlineLeads';
 
   // "Enroll now" on a just-saved offline lead: open the Admission Form with that lead's details filled in
   const [admissionPrefill, setAdmissionPrefill] = useState(null);
-  const handleEnrollLead = (lead) => {
+  // From the lead popup it replaces the popup's history entry, so Back returns to the list behind it
+  const handleEnrollLead = (lead, { replace = false } = {}) => {
     setAdmissionPrefill(lead);
     setSelectedLead(null);
-    setActiveTab('offline');
+    (replace ? replaceUrl : pushUrl)({ view: 'admission', adm: null, lead: null, edit: null, step: null });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // Deep links from notifications: /lead-management?tab=online|offlineLeads|offline
+  // Page Back button: one step back in history; opened directly, go up to the lead dashboard, then to Modules
+  const handlePageBack = () => {
+    if (canGoBackInApp()) navigate(-1);
+    else if (window.location.search) replaceUrl({ view: null, adm: null, lead: null, edit: null, step: null });
+    else navigate(ROUTES.MODULES);
+  };
+
+  // Old deep links from notifications: /lead-management?tab=online|offlineLeads|offline
   const location = useLocation();
   useEffect(() => {
     const tab = new URLSearchParams(location.search).get('tab');
     if (!tab) return;
+    setSelectedLead(null);
     // Website Leads ('online') is hidden for now, so ?tab=online links simply open Offline Leads
-    // if (['online', 'offlineLeads', 'offline'].includes(tab)) {
-    if (['offlineLeads', 'offline'].includes(tab)) {
-      setActiveTab(tab);
-      setSelectedLead(null);
-      // if (tab === 'online') refreshLeads(true); // show the just-arrived lead immediately
-    }
-    navigate(location.pathname, { replace: true });
+    replaceUrl({ tab: null, view: tab === 'offline' ? 'admission' : null });
+    // if (tab === 'online') refreshLeads(true); // show the just-arrived lead immediately
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [location.search]);
 
@@ -286,29 +293,11 @@ export default function LeadDashboard() {
   };
 
   return (
-    <div className="min-h-screen w-full bg-white text-slate-800 p-4 sm:p-6 md:p-10 font-sans flex flex-col justify-between overflow-x-clip">
-      
-      {/* 1. Header Area */}
-      <div className="space-y-6">
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <button 
-              onClick={() => navigate(-1)} 
-              className="p-2 rounded-full hover:bg-slate-100 transition-colors text-slate-650 hover:text-slate-850 border border-slate-200 cursor-pointer shadow-sm flex items-center justify-center"
-              title="Back"
-            >
-              <ArrowLeft size={18} />
-            </button>
-            <div className="space-y-1">
-              <h1 className="text-2xl font-black text-slate-800 tracking-tight">Leads Management</h1>
-              <p className="text-slate-500 text-xs font-semibold leading-relaxed">
-                Track online inquiries, manage cycle status, follow ups, and staff assignment.
-              </p>
-            </div>
-          </div>
-          
-          <div className="flex items-center gap-3 self-start md:self-center">
-            
+    <div className="min-h-screen w-full bg-[#F4F3EF] text-slate-800 p-3 sm:p-4 lg:p-5 font-sans flex flex-col justify-between overflow-x-clip">
+      <div className="space-y-3">
+        {/* The page header (back, title, Dashboard / Saved leads / Admission form tabs, period picker,
+            New lead and profile) now sits in one bar inside OfflineLeadsTab.
+            The hidden Website Leads bell and tab button are kept below, commented out, as before. */}
             {/* Bell notification button: lists Website Leads follow-ups, so it is hidden with that tab for now (not removed).
                 Uncomment this block to bring it back.
             <div className="relative" ref={notifDropdownRef}>
@@ -430,21 +419,6 @@ export default function LeadDashboard() {
               )}
             </div>
             */}
-
-            {/* Profile Avatar */}
-            <div className="flex items-center gap-2.5 pl-2 border-l border-[#DEDCD8]">
-              <div className="w-9 h-9 rounded-full bg-[#E31C1C] text-white font-black text-sm flex items-center justify-center shrink-0 shadow-inner">
-                AJ
-              </div>
-              <div className="flex flex-col hidden sm:flex">
-                <span className="text-slate-800 text-xs font-black leading-tight">Addish jain</span>
-                <span className="text-[#E31C1C] text-[9px] font-black tracking-wider uppercase mt-0.5">ADMIN</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="flex border-b border-[#E3E1DC] gap-4 overflow-x-auto hide-scrollbar whitespace-nowrap">
           {/* Website Leads tab: hidden for now (not removed). Uncomment this button to bring it back.
           <button
             onClick={() => setActiveTab('online')}
@@ -457,27 +431,6 @@ export default function LeadDashboard() {
             Website Leads
           </button>
           */}
-          <button 
-            onClick={() => setActiveTab('offlineLeads')}
-            className={`shrink-0 pb-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
-              activeTab === 'offlineLeads' 
-                ? 'text-[#E31C1C] border-[#E31C1C]' 
-                : 'text-slate-450 border-transparent hover:text-slate-700'
-            }`}
-          >
-            Offline Leads
-          </button>
-          <button 
-            onClick={() => setActiveTab('offline')}
-            className={`shrink-0 pb-2.5 text-xs font-bold transition-all border-b-2 -mb-[2px] cursor-pointer ${
-              activeTab === 'offline' 
-                ? 'text-[#E31C1C] border-[#E31C1C]' 
-                : 'text-slate-450 border-transparent hover:text-slate-700'
-            }`}
-          >
-            Admission Form
-          </button>
-        </div>
 
         {/* 3. Main Content Switching */}
         {selectedLead ? (
@@ -490,10 +443,17 @@ export default function LeadDashboard() {
               onActivityAdded={refreshStaffSummary}
             />
           </div>
-        ) : activeTab === 'offline' ? (
-          <AdmissionTab prefill={admissionPrefill} onPrefillUsed={() => setAdmissionPrefill(null)} />
-        ) : activeTab === 'offlineLeads' ? (
-          <OfflineLeadsTab leads={leads} refreshLeads={refreshLeads} onEnrollLead={handleEnrollLead} />
+        ) : activeTab === 'offline' || activeTab === 'offlineLeads' ? (
+          <OfflineLeadsTab
+            leads={leads}
+            refreshLeads={refreshLeads}
+            onEnrollLead={handleEnrollLead}
+            onBack={handlePageBack}
+            admissionOpen={activeTab === 'offline'}
+            admissionContent={
+              <AdmissionTab prefill={admissionPrefill} onPrefillUsed={() => setAdmissionPrefill(null)} />
+            }
+          />
         ) : activeTab !== 'online' ? (
           <div className="bg-white border border-[#EBEAE6] rounded-2xl p-16 text-center shadow-sm">
             <p className="text-xs font-bold text-slate-400">Coming soon</p>

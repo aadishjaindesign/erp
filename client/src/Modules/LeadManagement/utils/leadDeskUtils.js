@@ -119,14 +119,24 @@ export const getSourceMeta = (src) => {
   return SOURCE_META[key] || { label: src || 'Other', color: '#64748B' };
 };
 
+// Counsellors who can be assigned an offline lead (first one is the default)
+export const COUNSELLORS = ['Khushi Soni', 'Sanmati Jain', 'Aadish Jain'];
+
+// Leads saved under an earlier spelling show under the current name
+const COUNSELLOR_ALIASES = { 'sanmati sir': 'Sanmati Jain', 'aadish sir': 'Aadish Jain', 'addish jain': 'Aadish Jain' };
+export const normalizeCounsellor = (name) => {
+  const n = String(name || '').trim();
+  return COUNSELLOR_ALIASES[n.toLowerCase()] || n;
+};
+
 export const getCounsellorName = (l) => {
   if (l?.counsellor && l.counsellor !== 'undefined' && l.counsellor !== 'Unassigned') {
-    return l.counsellor;
+    return normalizeCounsellor(l.counsellor);
   }
   if (l?.message && l.message.includes('Counsellor:')) {
-    return l.message.split('Counsellor:')[1]?.trim() || 'Khushi Soni';
+    return normalizeCounsellor(l.message.split('Counsellor:')[1]?.trim()) || COUNSELLORS[0];
   }
-  return 'Khushi Soni';
+  return COUNSELLORS[0];
 };
 
 export const getLeadRemarks = (l) => {

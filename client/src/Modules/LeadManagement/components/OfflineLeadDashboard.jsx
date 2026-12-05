@@ -1,5 +1,5 @@
-import React, { useMemo } from 'react';
-import { UserPlus, Flame, ArrowRight, GraduationCap, Clock } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { Flame, ArrowRight, Info, CalendarClock } from 'lucide-react';
 import {
   computeStats,
   fmtDate,
@@ -30,7 +30,6 @@ export default function OfflineLeadDashboard({
   from,
   to,
   onPickMonth,
-  onNewLead,
   onOpenLead,
   onEnrollLead,
   onViewHotLeads,
@@ -50,9 +49,16 @@ export default function OfflineLeadDashboard({
     return computeStats(prevList);
   }, [allOfflineLeads, prevRange]);
 
-  // 6-month conversion series ending at `to` (or today)
+  // 6-month conversion series. The window stays fixed on the last 6 months up
+  // to the current month, so picking a month only highlights it instead of
+  // shifting the chart. It only moves if the selected period falls outside it.
   const monthlySeries = useMemo(() => {
-    const anchor = (to || today).slice(0, 7);
+    const currentMonth = today.slice(0, 7);
+    let windowStart = currentMonth;
+    for (let i = 0; i < 5; i += 1) windowStart = prevMonthKey(windowStart);
+    const selectedEnd = (to || today).slice(0, 7);
+    const anchor =
+      selectedEnd > currentMonth || selectedEnd < windowStart ? selectedEnd : currentMonth;
     const months = [];
     let k = anchor;
     for (let i = 0; i < 6; i += 1) {
@@ -140,77 +146,134 @@ export default function OfflineLeadDashboard({
 
   const rangeTitle = getRangeLabel(month, from, to);
 
+  // Open (not enrolled) leads split by temperature, now and in the previous period
+  const openByTemp = (list) => {
+    const open = list.filter((l) => !isEnrolledLead(l));
+    const count = (t) => open.filter((l) => String(l.leadType || 'Cold').toLowerCase() === t).length;
+    return { hot: count('hot'), warm: count('warm'), cold: count('cold'), total: open.length };
+  };
+  const openTemp = useMemo(() => openByTemp(filteredLeads), [filteredLeads]);
+  const prevOpenTemp = useMemo(() => {
+    if (!prevRange) return null;
+    return openByTemp(
+      allOfflineLeads.filter((l) => {
+        const d = getLeadDay(l);
+        return d && d >= prevRange.from && d <= prevRange.to;
+      })
+    );
+  }, [allOfflineLeads, prevRange]);
+  const openTempSum = openTemp.hot + openTemp.warm + openTemp.cold;
+
+  const [breakdown, setBreakdown] = useState('source'); // 'source' | 'course'
+  const breakdownRows =
+    breakdown === 'source'
+      ? bySource.map((x) => ({ key: x.label, label: x.label, color: x.color, n: x.n, en: x.en, max: maxSourceCount }))
+      : byCourse.map((x) => ({ key: x.course, label: x.course, color: null, n: x.n, en: x.en, max: maxCourseCount }));
+
+  const hotWithDate = hotOpenLeads.filter((l) => toDayISO(l.followUpDate)).length;
+  const hotOverdue = hotOpenLeads.filter((l) => {
+    const fu = toDayISO(l.followUpDate);
+    return fu && fu < today;
+  }).length;
+
+  const cardCls = 'bg-white border border-[#E8E6E1] rounded-2xl shadow-xs';
+
   return (
-    <div className="space-y-5">
-      {/* Summary Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 bg-[#FAF9F6] border border-[#E8E6E1] rounded-2xl p-5">
-        <div className="space-y-1">
-          <h2 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-            {rangeTitle}: {stats.conv.toFixed(1)}% of enquiries enrolled
-          </h2>
-          <p className="text-xs sm:text-sm font-semibold text-slate-500">
-            {stats.en} of {stats.n} leads joined a course · {stats.hot} hot leads · {stats.open} still open
-          </p>
+    <div className="space-y-3">
+      {/* KPI row */}
+      <div className="grid grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_2fr] gap-3">
+        <div className={`${cardCls} p-4`}>
+          <div className="text-[11px] font-bold text-slate-500">Total leads</div>
+          <div className="text-3xl font-black text-slate-900 mt-1 tabular-nums leading-none">{stats.n}</div>
+          <div className="mt-2">{renderDelta(stats.n, prevStats?.n)}</div>
         </div>
-        <button
-          type="button"
-          onClick={onNewLead}
-          className="inline-flex items-center justify-center gap-2 bg-[#E31C1C] hover:bg-[#c81616] text-white text-xs font-black px-4 py-2.5 rounded-xl shadow-sm transition-colors cursor-pointer shrink-0"
-        >
-          <UserPlus size={15} />
-          Add new lead
-        </button>
+
+        <div className={`${cardCls} p-4`}>
+          <div className="text-[11px] font-bold text-slate-500">Enrolled</div>
+          <div className="text-3xl font-black text-emerald-700 mt-1 tabular-nums leading-none">{stats.en}</div>
+          <div className="mt-2">{renderDelta(stats.en, prevStats?.en)}</div>
+        </div>
+
+        <div className="bg-[#111827] text-white rounded-2xl shadow-sm p-4 col-span-2 lg:col-span-1">
+          <div className="text-[11px] font-bold text-white/75 inline-flex items-center gap-1">
+            Conversion rate
+            <span
+              title={`${rangeTitle}: leads whose enquiry date falls in this period and who have enrolled ÷ all leads with an enquiry date in this period.`}
+              className="inline-flex cursor-help"
+            >
+              <Info size={11} aria-hidden="true" />
+              <span className="sr-only">How conversion is calculated</span>
+            </span>
+          </div>
+          <div className="text-3xl font-black mt-1 tabular-nums leading-none">{stats.conv.toFixed(1)}%</div>
+          <div className="mt-2">{renderDelta(stats.conv, prevStats?.conv, true, true)}</div>
+        </div>
+
+        <div className={`${cardCls} p-4 col-span-2 lg:col-span-1`}>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] font-bold text-slate-500">Open leads by temperature</div>
+            <div className="text-[11px] font-bold text-slate-400 tabular-nums">{stats.open} open</div>
+          </div>
+          <div className="flex h-2 gap-0.5 rounded-full overflow-hidden bg-[#F4F2EE] mt-2.5">
+            {openTempSum > 0 &&
+              TEMP_ITEMS.filter((t) => openTemp[t.key] > 0).map((t) => (
+                <span
+                  key={t.key}
+                  className="block h-full"
+                  style={{ width: `${pct(openTemp[t.key], openTempSum)}%`, backgroundColor: t.color }}
+                />
+              ))}
+          </div>
+          <div className="grid grid-cols-3 gap-2 mt-2.5">
+            {TEMP_ITEMS.map((t) => {
+              const cur = openTemp[t.key];
+              const prev = prevOpenTemp ? prevOpenTemp[t.key] : undefined;
+              const d = prev === undefined ? null : cur - prev;
+              return (
+                <div key={t.key} className="min-w-0">
+                  <div className="text-[10px] font-bold text-slate-500 inline-flex items-center gap-1">
+                    <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: t.color }} />
+                    {t.label}
+                  </div>
+                  <div className="flex items-baseline gap-1">
+                    <span className="text-xl font-black text-slate-900 tabular-nums leading-tight">{cur}</span>
+                    {d !== null && d !== 0 && (
+                      <span className={`text-[10px] font-extrabold tabular-nums ${d > 0 ? 'text-emerald-600' : 'text-[#E31C1C]'}`}>
+                        {d > 0 ? '+' : ''}
+                        {d}
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] font-semibold text-slate-400 tabular-nums">
+                    {tempConversion(t.key).toFixed(0)}% enrolled
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
-      {/* 6 KPI Cards */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-        <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 shadow-xs">
-          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Total leads</div>
-          <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-1 tabular-nums">{stats.n}</div>
-          <div className="mt-1">{renderDelta(stats.n, prevStats?.n)}</div>
-        </div>
+      {/* Month-wise conversion · Where leads come from · Hot leads */}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-12 gap-3">
+        {/* Month-wise conversion */}
+        <section className={`${cardCls} p-4 md:col-span-2 xl:col-span-5 flex flex-col`}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-black text-slate-900">Month-wise conversion</h3>
+              <p className="text-[11px] font-semibold text-slate-500">Click a month to filter the dashboard</p>
+            </div>
+            <div className="flex items-center gap-3 text-[10px] font-bold text-slate-500 shrink-0">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-xs bg-slate-800 inline-block" /> Leads
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2 h-2 rounded-xs bg-[#E31C1C] inline-block" /> Enrolled
+              </span>
+            </div>
+          </div>
 
-        <div className="bg-[#E31C1C] border border-[#E31C1C] text-white rounded-2xl p-4 shadow-sm">
-          <div className="text-[11px] font-bold text-white/85 uppercase tracking-wider">Hot leads</div>
-          <div className="text-2xl sm:text-3xl font-black mt-1 tabular-nums">{stats.hot}</div>
-          <div className="mt-1">{renderDelta(stats.hot, prevStats?.hot, false, true)}</div>
-        </div>
-
-        <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 shadow-xs">
-          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Warm leads</div>
-          <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-1 tabular-nums">{stats.warm}</div>
-          <div className="mt-1">{renderDelta(stats.warm, prevStats?.warm)}</div>
-        </div>
-
-        <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 shadow-xs">
-          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Cold leads</div>
-          <div className="text-2xl sm:text-3xl font-black text-slate-900 mt-1 tabular-nums">{stats.cold}</div>
-          <div className="mt-1">{renderDelta(stats.cold, prevStats?.cold)}</div>
-        </div>
-
-        <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 shadow-xs">
-          <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Enrolled (closed)</div>
-          <div className="text-2xl sm:text-3xl font-black text-emerald-700 mt-1 tabular-nums">{stats.en}</div>
-          <div className="mt-1">{renderDelta(stats.en, prevStats?.en)}</div>
-        </div>
-
-        <div className="bg-[#0D0D0D] border border-[#0D0D0D] text-white rounded-2xl p-4 shadow-sm">
-          <div className="text-[11px] font-bold text-white/75 uppercase tracking-wider">Conversion rate</div>
-          <div className="text-2xl sm:text-3xl font-black mt-1 tabular-nums">{stats.conv.toFixed(1)}%</div>
-          <div className="mt-1">{renderDelta(stats.conv, prevStats?.conv, true, true)}</div>
-        </div>
-      </div>
-
-      {/* Row 1: Month-wise Conversion & Reference Sources */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Month-wise Conversion */}
-        <section className="lg:col-span-7 bg-white border border-[#E8E6E1] rounded-2xl p-5 shadow-xs">
-          <h3 className="text-base font-black text-slate-900">Month-wise conversion</h3>
-          <p className="text-xs font-semibold text-slate-500 mt-0.5 mb-4">
-            Tap a month to filter the whole dashboard to it
-          </p>
-
-          <div className="grid grid-cols-6 gap-1.5 sm:gap-2 items-end">
+          <div className="grid grid-cols-6 gap-1 sm:gap-1.5 mt-3 flex-1">
             {monthlySeries.map((x) => {
               const selected = x.m === month;
               return (
@@ -218,176 +281,163 @@ export default function OfflineLeadDashboard({
                   key={x.m}
                   type="button"
                   onClick={() => onPickMonth(x.m)}
-                  aria-label={`${monthLabel(x.m)}: ${x.n} leads, ${x.en} enrolled`}
-                  className={`flex flex-col items-center gap-1.5 rounded-xl py-2 px-1 transition-colors cursor-pointer border ${
-                    selected
-                      ? 'bg-[#FFF0F0] border-[#FCD4D4]'
-                      : 'bg-transparent border-transparent hover:bg-[#FAF9F6]'
+                  aria-pressed={selected}
+                  aria-label={`${monthLabel(x.m)}: ${x.n} leads, ${x.en} enrolled, ${x.hot} hot`}
+                  className={`flex flex-col items-center rounded-xl pt-2 pb-2 px-0.5 transition-colors cursor-pointer border ${
+                    selected ? 'bg-[#FFF0F0] border-[#FCD4D4]' : 'bg-transparent border-transparent hover:bg-[#FAF9F6]'
                   }`}
                 >
                   <span className="text-xs font-black text-slate-800 tabular-nums">
                     {x.n ? `${x.conv.toFixed(0)}%` : '–'}
                   </span>
-                  <span className="flex items-end justify-center gap-1 h-32 sm:h-40 w-full">
+                  <span className="flex items-end justify-center gap-0.5 sm:gap-1 h-28 xl:h-auto xl:min-h-28 xl:flex-1 w-full mt-1.5">
                     <span
-                      className="w-3 sm:w-5 rounded-t bg-slate-800 transition-all"
+                      className="w-2.5 sm:w-3.5 rounded-t-sm bg-slate-800 transition-all"
                       style={{ height: `${Math.max(2, (x.n / maxMonthlyLeads) * 100)}%` }}
                     />
                     <span
-                      className="w-3 sm:w-5 rounded-t bg-[#E31C1C] transition-all"
+                      className="w-2.5 sm:w-3.5 rounded-t-sm bg-[#E31C1C] transition-all"
                       style={{ height: `${Math.max(2, (x.en / maxMonthlyLeads) * 100)}%` }}
                     />
                   </span>
-                  <span className={`text-[11px] font-bold ${selected ? 'text-[#E31C1C]' : 'text-slate-500'}`}>
+                  <span className={`text-[11px] font-black mt-1.5 ${selected ? 'text-[#E31C1C]' : 'text-slate-800'}`}>
                     {monthShort(x.m)}
+                  </span>
+                  <span className="text-[9px] sm:text-[10px] font-semibold text-slate-500 leading-snug tabular-nums text-center">
+                    {x.n} leads
+                    <br />
+                    {x.en} enrolled
+                    <br />
+                    {x.hot} hot
                   </span>
                 </button>
               );
             })}
           </div>
-
-          <div className="flex flex-wrap items-center gap-4 text-[11px] font-bold text-slate-500 mt-3 mb-4">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-slate-800 inline-block" /> Leads
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="w-2.5 h-2.5 rounded-xs bg-[#E31C1C] inline-block" /> Enrolled
-            </span>
-            <span>Top figure: conversion %</span>
-          </div>
-
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr className="border-b border-[#E8E6E1] text-[10px] font-black text-slate-500 uppercase tracking-wider">
-                  <th className="text-left py-2 pr-2">Month</th>
-                  <th className="text-right py-2 px-2">Leads</th>
-                  <th className="text-right py-2 px-2">Hot</th>
-                  <th className="text-right py-2 px-2">Enrolled</th>
-                  <th className="text-right py-2 pl-2">Conversion</th>
-                </tr>
-              </thead>
-              <tbody>
-                {monthlySeries
-                  .slice()
-                  .reverse()
-                  .map((x) => {
-                    const selected = x.m === month;
-                    return (
-                      <tr
-                        key={x.m}
-                        onClick={() => onPickMonth(x.m)}
-                        className={`border-b border-[#F0EEEA] last:border-b-0 cursor-pointer transition-colors ${
-                          selected ? 'bg-[#FFF0F0]' : 'hover:bg-[#FAF9F6]'
-                        }`}
-                      >
-                        <td className="py-2.5 pr-2 font-bold text-slate-800">{monthLabel(x.m)}</td>
-                        <td className="py-2.5 px-2 text-right font-semibold text-slate-700 tabular-nums">{x.n}</td>
-                        <td className="py-2.5 px-2 text-right font-semibold text-slate-700 tabular-nums">{x.hot}</td>
-                        <td className="py-2.5 px-2 text-right font-semibold text-emerald-700 tabular-nums">{x.en}</td>
-                        <td className="py-2.5 pl-2 text-right font-black text-slate-900 tabular-nums">
-                          {x.conv.toFixed(1)}%
-                        </td>
-                      </tr>
-                    );
-                  })}
-              </tbody>
-            </table>
-          </div>
         </section>
 
         {/* Where leads come from */}
-        <section className="lg:col-span-5 bg-white border border-[#E8E6E1] rounded-2xl p-5 shadow-xs">
-          <h3 className="text-base font-black text-slate-900">Where leads come from</h3>
-          <p className="text-xs font-semibold text-slate-500 mt-0.5 mb-4">
-            Leads by reference source · enrolled · conversion
-          </p>
+        <section className={`${cardCls} p-4 xl:col-span-3 flex flex-col min-h-0`}>
+          <h3 className="text-sm font-black text-slate-900">Where leads come from</h3>
+          <p className="text-[11px] font-semibold text-slate-500">Leads · joined · conversion</p>
 
-          {bySource.length === 0 ? (
-            <p className="text-xs font-semibold text-slate-400 py-8 text-center">No leads in this period.</p>
-          ) : (
-            <div className="space-y-3">
-              {bySource.map((x) => (
-                <div key={x.label} className="grid grid-cols-[minmax(0,8.5rem)_1fr_auto] items-center gap-2.5 text-xs">
-                  <span className="inline-flex items-center gap-2 font-bold text-slate-800 truncate">
-                    <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: x.color }} />
-                    <span className="truncate">{x.label}</span>
-                  </span>
-                  <span className="h-2.5 bg-[#F4F2EE] rounded-full overflow-hidden">
-                    <span
-                      className="block h-full bg-slate-800 rounded-full"
-                      style={{ width: `${(x.n / maxSourceCount) * 100}%` }}
-                    />
-                  </span>
-                  <span className="text-[11px] font-semibold text-slate-600 tabular-nums whitespace-nowrap text-right">
-                    <b className="text-slate-900">{x.n}</b> · {x.en} · {pct(x.en, x.n).toFixed(0)}%
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      </div>
-
-      {/* Row 2: Hot leads to follow up & Lead temperature / Course interest */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Hot leads to follow up */}
-        <section className="lg:col-span-7 bg-white border border-[#E8E6E1] rounded-2xl p-5 shadow-xs flex flex-col">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
-                <Flame size={16} className="text-[#E31C1C]" />
-                Hot leads to follow up
-              </h3>
-              <p className="text-xs font-semibold text-slate-500 mt-0.5">
-                {hotOpenLeads.length} hot lead{hotOpenLeads.length === 1 ? '' : 's'} not yet enrolled, earliest follow-up first
-              </p>
-            </div>
+          <div className="grid grid-cols-2 gap-0.5 bg-[#F1F0EC] rounded-lg p-0.5 mt-3" role="tablist" aria-label="Group leads by">
+            {[
+              { key: 'source', label: 'By source' },
+              { key: 'course', label: 'By course' },
+            ].map((b) => (
+              <button
+                key={b.key}
+                type="button"
+                role="tab"
+                aria-selected={breakdown === b.key}
+                onClick={() => setBreakdown(b.key)}
+                className={`py-1.5 rounded-md text-[11px] font-black cursor-pointer transition-colors ${
+                  breakdown === b.key ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500 hover:text-slate-800'
+                }`}
+              >
+                {b.label}
+              </button>
+            ))}
           </div>
 
-          <div className="mt-4 space-y-2.5 flex-1">
+          <div className="mt-3 space-y-3 overflow-y-auto max-h-60 xl:max-h-none xl:flex-1 pr-0.5">
+            {breakdownRows.length === 0 ? (
+              <p className="text-xs font-semibold text-slate-400 py-8 text-center">No leads in this period.</p>
+            ) : (
+              breakdownRows.map((x) => (
+                <div key={x.key}>
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-800 min-w-0">
+                      {x.color && <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: x.color }} />}
+                      <span className="truncate" title={x.label}>
+                        {x.label}
+                      </span>
+                    </span>
+                    <span className="text-[10px] font-semibold text-slate-500 tabular-nums whitespace-nowrap">
+                      <b className="text-slate-900">{x.n}</b> · {x.en} joined · {pct(x.en, x.n).toFixed(0)}%
+                    </span>
+                  </div>
+                  <span className="block h-1.5 bg-[#F4F2EE] rounded-full overflow-hidden mt-1">
+                    <span className="block h-full bg-slate-800 rounded-full" style={{ width: `${(x.n / x.max) * 100}%` }} />
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </section>
+
+        {/* Hot leads to follow up */}
+        <section className={`${cardCls} p-4 xl:col-span-4 flex flex-col min-h-0`}>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0">
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                <Flame size={14} className="text-[#E31C1C]" />
+                Hot leads to follow up
+              </h3>
+              <p className="text-[11px] font-semibold text-slate-500">{hotOpenLeads.length} not enrolled yet</p>
+            </div>
+            {hotOpenLeads.length > 0 &&
+              (hotOverdue > 0 ? (
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black bg-[#FFF0F0] text-[#E31C1C] border border-[#FCD4D4]">
+                  {hotOverdue} overdue
+                </span>
+              ) : hotWithDate === 0 ? (
+                <span className="shrink-0 px-2 py-0.5 rounded-full text-[10px] font-black bg-amber-50 text-amber-700 border border-amber-200">
+                  None has a follow-up date
+                </span>
+              ) : null)}
+          </div>
+
+          <div className="mt-2 flex-1 divide-y divide-[#F0EEEA]">
             {hotOpenLeads.length === 0 ? (
-              <p className="text-xs font-semibold text-slate-400 py-8 text-center">
-                No open hot leads in this period.
-              </p>
+              <p className="text-xs font-semibold text-slate-400 py-8 text-center">No open hot leads in this period.</p>
             ) : (
               hotOpenLeads.slice(0, 6).map((lead) => {
                 const id = lead._id || lead.id;
                 const fu = toDayISO(lead.followUpDate);
                 const overdue = fu && fu < today;
                 return (
-                  <div
-                    key={id}
-                    className="flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl border border-[#E8E6E1] hover:border-slate-300 bg-[#FAF9F6]/60 transition-colors"
-                  >
+                  <div key={id} className="flex items-center justify-between gap-2 py-2">
                     <div className="min-w-0">
-                      <div className="text-sm font-black text-slate-900 truncate">{lead.name}</div>
-                      <div className="text-[11px] font-semibold text-slate-500 truncate">
-                        {lead.course} · {lead.phone}
+                      <div className="text-xs font-black text-slate-900 truncate flex items-center gap-1.5">
+                        <span className="truncate">{lead.name}</span>
+                        {overdue && (
+                          <span className="shrink-0 text-[9px] font-black text-[#E31C1C] uppercase tracking-wider">Overdue</span>
+                        )}
+                      </div>
+                      <div className="text-[10px] font-semibold text-slate-500 truncate">
+                        {lead.course || 'Not specified'} · {lead.phone}
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {overdue ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-black bg-[#FFF0F0] text-[#E31C1C] border border-[#FCD4D4]">
-                          <Clock size={11} /> Overdue · {fmtDate(fu)}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] font-bold text-slate-500">
-                          {fu ? `Follow up ${fmtDate(fu)}` : 'No follow-up date'}
-                        </span>
-                      )}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => onOpenLead(lead)}
+                        title={fu ? `Follow up ${fmtDate(fu)}` : 'No follow-up date yet: open to set one'}
+                        aria-label={fu ? `Follow up ${fmtDate(fu)}` : 'Set a follow-up date'}
+                        className={`w-7 h-7 rounded-lg border flex items-center justify-center cursor-pointer transition-colors ${
+                          overdue
+                            ? 'border-[#FCD4D4] bg-[#FFF0F0] text-[#E31C1C]'
+                            : fu
+                            ? 'border-[#E8E6E1] bg-white text-slate-700 hover:border-slate-400'
+                            : 'border-[#E8E6E1] bg-white text-slate-400 hover:border-slate-400 hover:text-slate-700'
+                        }`}
+                      >
+                        <CalendarClock size={13} />
+                      </button>
                       <button
                         type="button"
                         onClick={() => onEnrollLead(lead)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#E31C1C] hover:bg-[#c81616] text-white text-[11px] font-black cursor-pointer transition-colors"
+                        className="h-7 px-2.5 rounded-lg bg-[#E31C1C] hover:bg-[#c81616] text-white text-[11px] font-black cursor-pointer transition-colors"
                       >
-                        <GraduationCap size={12} /> Enroll
+                        Enroll
                       </button>
                       <button
                         type="button"
                         onClick={() => onOpenLead(lead)}
-                        className="px-3 py-1.5 rounded-lg border border-[#E8E6E1] bg-white hover:border-slate-400 text-slate-700 text-[11px] font-black cursor-pointer transition-colors"
+                        className="h-7 px-2.5 rounded-lg border border-[#E8E6E1] bg-white hover:border-slate-400 text-slate-700 text-[11px] font-black cursor-pointer transition-colors"
                       >
                         Open
                       </button>
@@ -398,101 +448,17 @@ export default function OfflineLeadDashboard({
             )}
           </div>
 
-          {hotOpenLeads.length > 6 && (
+          {hotOpenLeads.length > 0 && (
             <button
               type="button"
               onClick={onViewHotLeads}
-              className="mt-4 inline-flex items-center gap-1.5 text-xs font-black text-[#E31C1C] hover:underline cursor-pointer bg-transparent border-0 p-0 self-start"
+              className="mt-2 inline-flex items-center gap-1 text-[11px] font-black text-[#E31C1C] hover:underline cursor-pointer bg-transparent border-0 p-0 self-start"
             >
-              See all {hotOpenLeads.length} open hot leads <ArrowRight size={13} />
+              See all {hotOpenLeads.length} hot leads <ArrowRight size={12} />
             </button>
           )}
         </section>
-
-        {/* Lead temperature & Course interest */}
-        <section className="lg:col-span-5 bg-white border border-[#E8E6E1] rounded-2xl p-5 shadow-xs">
-          <h3 className="text-base font-black text-slate-900">Lead temperature</h3>
-          <p className="text-xs font-semibold text-slate-500 mt-0.5 mb-3">
-            Share of leads, and how many of each enrolled
-          </p>
-
-          {stats.n > 0 && (
-            <div className="flex h-8 rounded-xl overflow-hidden mb-3.5 bg-[#F4F2EE]">
-              {TEMP_ITEMS.filter((t) => stats[t.key] > 0).map((t) => {
-                const share = pct(stats[t.key], stats.n);
-                return (
-                  <span
-                    key={t.key}
-                    style={{ width: `${share}%`, backgroundColor: t.color }}
-                    className="flex items-center justify-center text-white text-[11px] font-black whitespace-nowrap px-1"
-                  >
-                    {share > 12 ? `${t.label} ${stats[t.key]}` : ''}
-                  </span>
-                );
-              })}
-              {stats.sale > 0 && (
-                <span
-                  style={{ width: `${pct(stats.sale, stats.n)}%`, backgroundColor: '#15803D' }}
-                  className="flex items-center justify-center text-white text-[11px] font-black whitespace-nowrap px-1"
-                >
-                  {pct(stats.sale, stats.n) > 12 ? `Admitted ${stats.sale}` : ''}
-                </span>
-              )}
-            </div>
-          )}
-
-          <div className="space-y-2.5">
-            {TEMP_ITEMS.map((t) => {
-              const rate = tempConversion(t.key);
-              return (
-                <div key={t.key} className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-2.5 text-xs">
-                  <span className={`inline-flex justify-center px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${t.pill}`}>
-                    {t.label}
-                  </span>
-                  <span className="h-2.5 bg-[#F4F2EE] rounded-full overflow-hidden">
-                    <span
-                      className="block h-full bg-[#E31C1C] rounded-full"
-                      style={{ width: `${rate}%` }}
-                    />
-                  </span>
-                  <span className="text-[11px] font-bold text-slate-600 tabular-nums whitespace-nowrap">
-                    {rate.toFixed(0)}% enrolled
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <h4 className="text-sm font-black text-slate-900 mt-6 mb-3">Course interest</h4>
-          {byCourse.length === 0 ? (
-            <p className="text-xs font-semibold text-slate-400 py-4 text-center">No leads in this period.</p>
-          ) : (
-            <div className="space-y-2.5">
-              {byCourse.map((x) => (
-                <div key={x.course} className="grid grid-cols-[minmax(0,8.5rem)_1fr_auto] items-center gap-2.5 text-xs">
-                  <span className="font-bold text-slate-800 truncate" title={x.course}>
-                    {x.course}
-                  </span>
-                  <span className="h-2.5 bg-[#F4F2EE] rounded-full overflow-hidden">
-                    <span
-                      className="block h-full bg-slate-800 rounded-full"
-                      style={{ width: `${(x.n / maxCourseCount) * 100}%` }}
-                    />
-                  </span>
-                  <span className="text-[11px] font-semibold text-slate-600 tabular-nums whitespace-nowrap">
-                    <b className="text-slate-900">{x.n}</b> · {x.en} joined
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
       </div>
-
-      <p className="text-[11px] font-semibold text-slate-400">
-        Conversion rate = leads whose enquiry date falls in the selected period and who have enrolled ÷ all leads with an enquiry date in that period.
-      </p>
     </div>
   );
 }
-

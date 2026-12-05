@@ -8,7 +8,8 @@ import { formatDate } from '../../../utils/dateUtils';
 import DatePicker from '../../FeesManagement/components/DatePicker';
 import { COURSES } from '../../../constants/Courses';
 import { GoogleLogo, InstagramLogo, YouTubeLogo, FacebookLogo, ChatGPTLogo } from './SourceLogos';
-import { splitCourses, joinCourses } from '../utils/leadDeskUtils';
+import { splitCourses, joinCourses, COUNSELLORS, normalizeCounsellor } from '../utils/leadDeskUtils';
+import { useUrlState } from '../hooks/useUrlState';
 
 /*
  * New offline lead, in the same order as the Lead Desk flow:
@@ -74,8 +75,33 @@ const LEAD_TYPES = [
 // "Sale" is set when the admission is done, so it is only offered while editing
 const SALE_TYPE = { value: 'Sale', hint: 'Admission done', on: 'border-green-500 bg-green-50', dot: 'bg-green-500' };
 
-const COUNSELLORS = ['Khushi Soni'];
+const initials = (name) =>
+  String(name || '')
+    .replace(/\b(sir|madam|mam)\b/gi, '')
+    .trim()
+    .split(/\s+/)
+    .map((w) => w[0] || '')
+    .join('')
+    .slice(0, 2)
+    .toUpperCase() || '?';
 const DEFAULT_COUNSELLOR = COUNSELLORS[0];
+const COUNSELLOR_KEY = 'erp_last_counsellor';
+// The counsellor picked last time stays selected for the next new lead on this computer
+const lastCounsellor = () => {
+  try {
+    const c = normalizeCounsellor(localStorage.getItem(COUNSELLOR_KEY));
+    return COUNSELLORS.includes(c) ? c : DEFAULT_COUNSELLOR;
+  } catch {
+    return DEFAULT_COUNSELLOR;
+  }
+};
+const rememberCounsellor = (c) => {
+  try {
+    if (COUNSELLORS.includes(c)) localStorage.setItem(COUNSELLOR_KEY, c);
+  } catch {
+    /* storage unavailable: nothing to remember */
+  }
+};
 const DRAFT_KEY = 'erp_offline_lead_draft';
 
 const pad2 = (n) => String(n).padStart(2, '0');
@@ -98,7 +124,7 @@ const freshDraft = () => {
   return {
     source: '', sourceDetail: '',
     name: '', contact: '', alternateContact: '', email: '', area: '',
-    course: '', leadType: '', counsellor: DEFAULT_COUNSELLOR,
+    course: '', leadType: '', counsellor: lastCounsellor(),
     date: today, followUpDate: addDays(today, 2), remarks: '',
   };
 };
@@ -114,7 +140,7 @@ const fromLead = (lead) => ({
   area: lead.area || '',
   course: lead.course || '',
   leadType: lead.leadType || 'Cold',
-  counsellor: lead.counsellor || DEFAULT_COUNSELLOR,
+  counsellor: normalizeCounsellor(lead.counsellor) || DEFAULT_COUNSELLOR,
   date: lead.date || todayYMD(),
   followUpDate: lead.followUpDate || '',
   remarks: lead.remarks || '',
@@ -538,7 +564,15 @@ export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, exist
   const editingId = editingLead ? (editingLead._id || editingLead.id) : null;
 
   const [form, setForm] = useState(() => (isEdit ? fromLead(editingLead) : readDraft()?.form || freshDraft()));
-  const [step, setStep] = useState(() => (isEdit ? 2 : readDraft()?.step || 1));
+  // Step 2 ("Lead details") is its own history entry (?step=2), so Back returns to step 1 first
+  const { params: urlParams, push: pushUrl, replace: replaceUrl, back: backUrl } = useUrlState();
+  const step = isEdit ? 2 : urlParams.get('step') === '2' && form.source ? 2 : 1;
+  const setStep = (n) => (n === 2 ? pushUrl({ step: '2' }) : backUrl({ step: null }));
+  // A half-filled draft left on step 2 reopens there
+  useEffect(() => {
+    if (!isEdit && readDraft()?.step === 2 && urlParams.get('step') !== '2') replaceUrl({ step: '2' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [saved, setSaved] = useState(null); // just-created lead -> "Lead saved" screen
   const [attempted, setAttempted] = useState(false); // show field errors after the first Save
   const [serverError, setServerError] = useState('');
@@ -670,6 +704,7 @@ export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, exist
     setServerError('');
     try {
       const created = await onSubmit(data);
+      rememberCounsellor(data.counsellor);
       if (isEdit) return; // the parent goes back to the saved leads list
       clearDraft();
       setSaved({ ...data, id: created?._id || created?.id });
@@ -692,6 +727,7 @@ export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, exist
       saved.course,
       `via ${src ? src.label : saved.source}${saved.sourceDetail ? ` (${saved.sourceDetail})` : ''}`,
       saved.followUpDate ? `follow up ${showDay(saved.followUpDate)}` : '',
+      saved.counsellor ? `counsellor ${saved.counsellor}` : '',
     ].filter(Boolean).join(' · ');
 
     return (
@@ -978,7 +1014,7 @@ export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, exist
 
         <FormSection n={3} title="Follow-up" hint="When they came in, when to call next, and who handles them.">
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field id="lead-date" label="Enquiry date">
                 <div className={bad('date') ? 'rounded-xl ring-2 ring-[#E31C1C]/40' : undefined}>
                   <DatePicker id="lead-date" value={form.date} onChange={(v) => set('date', v)} aria-invalid={bad('date') || undefined} />
@@ -994,17 +1030,42 @@ export default function OfflineLeadForm({ onSubmit, editingLead, onCancel, exist
                   />
                 </div>
               </Field>
-              <Field id="lead-counsellor" label="Assigned counsellor">
-                <select
-                  id="lead-counsellor"
-                  className={inputCls()}
-                  value={form.counsellor}
-                  onChange={(e) => set('counsellor', e.target.value)}
-                >
-                  {counsellorOptions.map((c) => <option key={c} value={c}>{c}</option>)}
-                </select>
-              </Field>
             </div>
+            <fieldset>
+              <legend className={labelCls}>Assigned counsellor</legend>
+              <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Assigned counsellor">
+                {counsellorOptions.map((c) => {
+                  const on = form.counsellor === c;
+                  return (
+                    <label
+                      key={c}
+                      className={`inline-flex items-center gap-2 rounded-xl border-2 pl-1.5 pr-3.5 py-1.5 cursor-pointer transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-[#E31C1C]/30 ${
+                        on ? 'border-[#E31C1C] bg-[#FFF0F0]' : 'border-[#E8E6E1] bg-white hover:border-slate-400'
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="lead-counsellor"
+                        value={c}
+                        checked={on}
+                        onChange={() => set('counsellor', c)}
+                        className="sr-only"
+                      />
+                      <span
+                        aria-hidden="true"
+                        className={`w-7 h-7 rounded-full flex items-center justify-center text-[10px] font-black shrink-0 ${
+                          on ? 'bg-[#E31C1C] text-white' : 'bg-[#F4F2EE] text-slate-600'
+                        }`}
+                      >
+                        {initials(c)}
+                      </span>
+                      <span className={`text-sm font-black ${on ? 'text-[#E31C1C]' : 'text-slate-700'}`}>{c}</span>
+                      {on && <Check size={14} strokeWidth={3} aria-hidden="true" className="text-[#E31C1C]" />}
+                    </label>
+                  );
+                })}
+              </div>
+            </fieldset>
             <Field id="lead-remarks" label="Remarks / notes">
               <textarea
                 id="lead-remarks"
