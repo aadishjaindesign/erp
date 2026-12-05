@@ -113,7 +113,7 @@ export default function LeadFilters({
             backgroundSize: '12px'
           }}
         >
-          <option value="newest">Sort: Newest</option>
+          <option value="newest">Sort: Recently Updated</option>
           <option value="oldest">Sort: Oldest</option>
           <option value="alphabetical">Sort: Name (A-Z)</option>
         </select>

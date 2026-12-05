@@ -87,7 +87,7 @@ const createLead = async (req, res) => {
       module: 'Admissions',
       type: 'INFO',
       priority: 'MEDIUM',
-      actionUrl: '/lead'
+      actionUrl: '/lead-management?tab=online'
     }).catch(e => console.warn('[LeadController] Notification enqueue warning:', e.message));
 
     // Enqueue candidate acknowledgement email via BullMQ if email provided
@@ -121,7 +121,7 @@ const createLead = async (req, res) => {
 
 const getLeads = async (req, res) => {
   try {
-    const leads = await Lead.find().sort({ createdAt: -1 }).lean();
+    const leads = await Lead.find().sort({ updatedAt: -1, createdAt: -1 }).lean();
     res.json({ data: leads });
   } catch (err) {
     res.status(500).json({ message: "Error fetching leads" });
@@ -139,8 +139,8 @@ const deleteLead = async (req, res) => {
 
 const updateLead = async (req, res) => {
   try {
-    const { name, phone, email, message, course, source, status, counsellor, date, alternatePhone, leadType } = req.body;
-    
+    const { name, phone, email, message, course, source, sourceDetail, area, status, counsellor, date, followUpDate, alternatePhone, leadType, enrolledOn, followUpLogs, newFollowUpLog } = req.body;
+
     const updateData = {};
     if (name !== undefined) updateData.name = name.trim();
     if (phone !== undefined) updateData.phone = phone.replace(/\D/g, "");
@@ -153,10 +153,27 @@ const updateLead = async (req, res) => {
     if (date !== undefined) updateData.date = date;
     if (alternatePhone !== undefined) updateData.alternatePhone = alternatePhone;
     if (leadType !== undefined) updateData.leadType = leadType;
+    if (sourceDetail !== undefined) updateData.sourceDetail = sourceDetail;
+    if (area !== undefined) updateData.area = area;
+    if (followUpDate !== undefined) updateData.followUpDate = followUpDate || null;
+    if (enrolledOn !== undefined) updateData.enrolledOn = enrolledOn || null;
+    if (Array.isArray(followUpLogs)) updateData.followUpLogs = followUpLogs;
+
+    const updateOps = Object.keys(updateData).length ? { $set: updateData } : {};
+    if (newFollowUpLog && newFollowUpLog.text) {
+      updateOps.$push = {
+        followUpLogs: {
+          date: newFollowUpLog.date || new Date().toISOString().slice(0, 10),
+          text: String(newFollowUpLog.text).trim(),
+          by: newFollowUpLog.by || '',
+          createdAt: new Date(),
+        },
+      };
+    }
 
     const updated = await Lead.findByIdAndUpdate(
       req.params.id,
-      updateData,
+      updateOps,
       { returnDocument: 'after' }
     );
 
@@ -174,7 +191,7 @@ const updateLead = async (req, res) => {
 
 const createOfflineLead = async (req, res) => {
   try {
-    let { name, phone, alternatePhone, course, source, email, message, counsellor, date, leadType } = req.body;
+    let { name, phone, alternatePhone, course, source, sourceDetail, email, area, message, counsellor, date, followUpDate, leadType } = req.body;
 
     if (!name || !phone || !course) {
       return res.status(400).json({
@@ -211,8 +228,11 @@ const createOfflineLead = async (req, res) => {
       message,
       course,
       source: source || "Walk-in",
+      sourceDetail,
+      area,
       counsellor: counsellor || "Unassigned",
       date: date || new Date(),
+      followUpDate: followUpDate || null,
       alternatePhone,
       leadType: leadType || "Cold"
     });
@@ -246,6 +266,8 @@ const admitStudent = async (req, res) => {
 
     existingLead.leadType = 'Sale';
     existingLead.status = 'Converted';
+    existingLead.enrolledOn = new Date();
+    existingLead.followUpDate = null;
     await existingLead.save();
 
     // 1. Calculate and validate remaining fees
@@ -563,7 +585,7 @@ const updateAdmittedStudent = async (req, res) => {
 
 const getAdmittedStudents = async (req, res) => {
   try {
-    const admissions = await Admission.find().sort({ createdAt: -1 }).lean();
+    const admissions = await Admission.find().sort({ updatedAt: -1, createdAt: -1 }).lean();
     res.status(200).json({ success: true, data: admissions });
   } catch (error) {
     console.error("❌ Fetch Admissions Error:", error.message);

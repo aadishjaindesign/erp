@@ -112,3 +112,20 @@ body {
 .custom-scrollbar::-webkit-scrollbar-thumb:hover {
   background: #a8a8a8;
 }
+
+/* DatePicker: make the whole transparent date input (over the calendar icon) act as the picker
+   trigger on every browser, including Android WebViews without showPicker() support. */
+.date-picker-overlay {
+  min-width: 0;
+  -webkit-appearance: none;
+}
+.date-picker-overlay::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  cursor: pointer;
+}

@@ -15,6 +15,9 @@ const securityHeaders = (req, res, next) => {
   // Disable client-side cross-site scripting (XSS) filter mechanisms which can introduce vulnerabilities
   res.setHeader('X-XSS-Protection', '1; mode=block');
 
+  // Private ERP backend: keep API responses and uploaded files out of search engines
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+
   // Content Security Policy (CSP) configurations
   res.setHeader(
     'Content-Security-Policy',

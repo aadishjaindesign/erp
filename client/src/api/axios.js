@@ -106,7 +106,8 @@ axiosInstance.interceptors.response.use(
     const config = response.config || {};
     const method = (config.method || 'get').toLowerCase();
 
-    if (method === 'get' && response.status === 200 && !config.skipCache) {
+    // Store every successful GET (including forced-fresh ones) so later reads see the newest data
+    if (method === 'get' && response.status === 200) {
       const requestKey = `${config.baseURL || ''}${config.url}?${JSON.stringify(config.params || {})}`;
       responseCache.set(requestKey, {
         data: response.data,

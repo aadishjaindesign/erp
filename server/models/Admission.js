@@ -127,5 +127,6 @@ const admissionSchema = new mongoose.Schema(
 admissionSchema.index({ enrollmentNo: 1, contact: 1 });
 admissionSchema.index({ contact: 1 });
 admissionSchema.index({ createdAt: -1 });
+admissionSchema.index({ updatedAt: -1 });
 
 module.exports = mongoose.model('Admission', admissionSchema);

@@ -83,7 +83,32 @@ const EMPTY_FORM = {
   emiSchedule: [],
 };
 
-export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSubmitting }) {
+// Lead source -> matching "Centre Reference" option (sources without a match are left blank)
+const CENTRE_REFERENCE_BY_SOURCE = {
+  'Google': 'Google',
+  'ChatGPT': 'AI',
+  'Friend / Referral': 'Friend',
+  'Instagram': 'Instagram',
+  'YouTube': 'YouTube',
+};
+
+// "Enroll now" from a saved lead: carry over what the counsellor already entered
+function formFromLead(lead) {
+  // A lead can carry several courses ("Digital Marketing, Video Editing"): tick the listed ones, add the rest manually
+  const courses = String(lead.course || '').split(',').map((c) => c.trim()).filter((c) => c && c !== 'Not Specified');
+  return {
+    fullName: lead.name || '',
+    contact: lead.phone || '',
+    alternateNumber: lead.alternatePhone || '',
+    email: lead.email || '',
+    address: lead.area || '',
+    centreReference: CENTRE_REFERENCE_BY_SOURCE[lead.source] || '',
+    selectedCourses: courses.filter((c) => PREDEFINED_COURSES.includes(c)),
+    enrolledCourses: courses.filter((c) => !PREDEFINED_COURSES.includes(c)),
+  };
+}
+
+export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSubmitting, prefill = null }) {
   const [form, setForm] = useState(() => {
     if (editingStudent) {
       let prefix = generatePrefix();
@@ -128,7 +153,12 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
         removeIdDocumentImage: false,
       };
     }
-    return { ...EMPTY_FORM, enrollmentPrefix: generatePrefix(), manualEnrollmentNo: '' };
+    return {
+      ...EMPTY_FORM,
+      enrollmentPrefix: generatePrefix(),
+      manualEnrollmentNo: '',
+      ...(prefill ? formFromLead(prefill) : {}),
+    };
   });
 
   const [qualSearch, setQualSearch] = useState('');
@@ -349,7 +379,7 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
   return (
     <div className="relative">
       {/* Enrollment No Header */}
-      <div className="bg-white border border-[#E8E6E1] rounded-2xl px-6 py-3.5 mb-5 flex items-center justify-between shadow-sm">
+      <div className="bg-white border border-[#E8E6E1] rounded-2xl px-4 sm:px-6 py-3.5 mb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
         <div className="flex items-center gap-2 text-[11px] text-slate-400 font-black uppercase tracking-widest">
           <AlertCircle size={13} className="text-[#E31C1C]" />
           ENROLLMENT NUMBER (EDITABLE ADMIN REFERENCE)
@@ -366,12 +396,12 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
       </div>
 
       {/* Two-column layout */}
-      <div className="flex gap-5 items-start">
+      <div className="flex flex-col lg:flex-row gap-5 lg:items-start">
         {/* ── LEFT COLUMN ─────────────────────────────── */}
-        <div className="flex-1 space-y-5">
+        <div className="flex-1 min-w-0 w-full space-y-5">
 
           {/* Personal Information */}
-          <div className="bg-white border border-[#E8E6E1] rounded-2xl p-6 shadow-sm">
+          <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 sm:p-6 shadow-sm">
             <div className={sectionHeaderCls}>
               <User size={15} className="text-[#E31C1C]" />
               Personal Information
@@ -490,7 +520,7 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
             <div className="flex flex-col xl:flex-row gap-5 items-start">
               <div className="flex-1 space-y-5 min-w-0">
                 {/* Course Preferences */}
-                <div className="bg-white border border-[#E8E6E1] rounded-2xl p-6 shadow-sm">
+                <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 sm:p-6 shadow-sm">
                   <div className={sectionHeaderCls}>
                     <BookOpen size={15} className="text-[#E31C1C]" />
                     Course Preferences
@@ -516,21 +546,21 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
                 </div>
                 
                 {/* Identity Details */}
-                <div className="bg-white border border-[#E8E6E1] rounded-2xl p-6 shadow-sm">
+                <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 sm:p-6 shadow-sm">
                   <div className={sectionHeaderCls}>
                     <ShieldCheck size={15} className="text-[#E31C1C]" />
                     Identity Details
                   </div>
                   <div className="flex flex-col gap-5">
-                    <div className="flex flex-wrap gap-4">
-                      <div className="flex-1 min-w-[200px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div className="min-w-0">
                         <label className={labelCls}>Legal ID Document Type</label>
                         <select className={inputCls} value={form.idType} onChange={e => set('idType', e.target.value)}>
                           <option value="">Select ID Type</option>
                           {ID_TYPES.map(t => <option key={t}>{t}</option>)}
                         </select>
                       </div>
-                      <div className="flex-1 min-w-[200px]">
+                      <div className="min-w-0">
                         <label className={labelCls}>ID Document Number</label>
                         <input
                           className={`${inputCls} ${!form.idType ? 'opacity-50 cursor-not-allowed' : ''}`}
@@ -590,21 +620,21 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
               </div>
               <div className="flex-1 space-y-5 min-w-0">
                 {/* Payment Details */}
-                <div className="bg-white border border-[#E8E6E1] rounded-2xl p-5 shadow-sm">
+                <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 sm:p-5 shadow-sm">
                   <div className={sectionHeaderCls}>
                     <CreditCard size={15} className="text-[#E31C1C]" />
                     Payment Details
                   </div>
-                  <div className="flex flex-wrap gap-3 mb-4">
-                    <div className="flex-1 min-w-[150px]">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
+                    <div className="min-w-0">
                       <label className={labelCls}>Total Course Fees (₹) <span className="text-[#E31C1C]">*</span></label>
                       <input className={inputCls} placeholder="Enter total tuition fee" type="number" value={form.totalFees} onChange={e => set('totalFees', e.target.value)} />
                     </div>
-                    <div className="flex-1 min-w-[150px]">
+                    <div className="min-w-0">
                       <label className={labelCls}>Advance Paid Deposit (₹)</label>
                       <input className={inputCls} placeholder="Tuition deposit paid" type="number" value={form.advancePaid} onChange={e => set('advancePaid', e.target.value)} />
                     </div>
-                    <div className="flex-1 min-w-[150px]">
+                    <div className="min-w-0">
                       <label className={labelCls}>Payment Mode</label>
                       <select className={inputCls} value={form.paymentMode} onChange={e => set('paymentMode', e.target.value)}>
                         {PAYMENT_MODES.map(mode => (
@@ -612,7 +642,7 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
                         ))}
                       </select>
                     </div>
-                    <div className="flex-1 min-w-[150px]">
+                    <div className="min-w-0">
                       <label className={labelCls}>Payment Plan</label>
                       <select className={inputCls} value={form.paymentPlan} onChange={e => set('paymentPlan', e.target.value)}>
                         <option value="ONE_TIME">One Time</option>
@@ -622,8 +652,8 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
                   </div>
                 
                   {form.paymentPlan === 'INSTALLMENT' && (
-                    <div className="flex flex-wrap gap-3 mb-4 p-4 border border-[#E3E1DC] bg-slate-50/50 rounded-xl">
-                      <div className="flex-1 min-w-[150px]">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4 p-4 border border-[#E3E1DC] bg-slate-50/50 rounded-xl">
+                      <div className="min-w-0">
                         <label className={labelCls}>Installment Duration</label>
                         <select className={inputCls} value={form.installmentMonths} onChange={e => set('installmentMonths', e.target.value)}>
                           <option value="">Select duration...</option>
@@ -632,7 +662,7 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
                           ))}
                         </select>
                       </div>
-                      <div className="flex-1 min-w-[150px]">
+                      <div className="min-w-0">
                         <DatePicker
                           label="First EMI Date"
                           value={form.firstEmiDate}
@@ -720,10 +750,10 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
         </div>
 
         {/* ── RIGHT COLUMN ─────────────────────────────── */}
-        <div className="w-80 shrink-0 space-y-5">
+        <div className="w-full lg:w-80 shrink-0 space-y-5 order-first lg:order-none">
 
           {/* Student Photograph */}
-          <div className="bg-white border border-[#E8E6E1] rounded-2xl p-5 shadow-sm">
+          <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 sm:p-5 shadow-sm">
             <div className={sectionHeaderCls}>
               <Upload size={15} className="text-[#E31C1C]" />
               Student Photograph
@@ -767,7 +797,7 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
           </div>
 
           {/* Predefined Course Selection */}
-          <div className="bg-white border border-[#E8E6E1] rounded-2xl p-5 shadow-sm">
+          <div className="bg-white border border-[#E8E6E1] rounded-2xl p-4 sm:p-5 shadow-sm">
             <div className={sectionHeaderCls}>
               <BookOpen size={15} className="text-[#E31C1C]" />
               Predefined Course Selection
@@ -842,8 +872,8 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
       </div>
 
       {/* ── FOOTER BAR ─────────────────────────────── */}
-      <div className="sticky bottom-0 mt-6 -mx-0 bg-white border-t border-[#E3E1DC] px-6 py-4 flex items-center justify-between z-10 rounded-b-2xl">
-        <div className="flex items-center gap-3">
+      <div className="sticky bottom-0 mt-6 -mx-0 bg-white border-t border-[#E3E1DC] px-4 sm:px-6 py-3 sm:py-4 flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3 z-10 rounded-b-2xl">
+        <div className="flex items-center gap-2 flex-1 sm:flex-none justify-center whitespace-nowrap sm:gap-3 w-full sm:w-auto">
           {onCancel ? (
             <button
               onClick={onCancel}
@@ -861,7 +891,7 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
               </button>
               <button
                 onClick={handleReset}
-                className="flex items-center gap-1.5 text-xs font-black text-slate-600 border border-[#E3E1DC] px-4 py-2 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer"
+                className="flex items-center gap-1.5 flex-1 sm:flex-none justify-center whitespace-nowrap text-xs font-black text-slate-600 border border-[#E3E1DC] px-4 py-2 rounded-xl hover:bg-slate-50 transition-colors cursor-pointer"
               >
                 <RotateCcw size={13} />
                 Reset Form
@@ -869,12 +899,12 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
             </>
           )}
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 flex-1 sm:flex-none justify-center whitespace-nowrap sm:gap-3 w-full sm:w-auto">
           {editingStudent ? (
             <button
               onClick={handleSubmit}
               disabled={isSubmitting}
-              className={`flex items-center gap-2 text-white text-xs font-black px-6 py-2.5 rounded-xl transition-colors shadow-sm ${
+              className={`flex items-center gap-2 flex-1 sm:flex-none justify-center whitespace-nowrap text-white text-xs font-black px-6 py-2.5 rounded-xl transition-colors shadow-sm ${
                 isSubmitting ? 'bg-[#c01919] opacity-70 cursor-not-allowed' : 'bg-[#E31C1C] hover:bg-[#c01919] cursor-pointer'
               }`}
             >
@@ -885,7 +915,7 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
             <>
               <button
                 disabled={isSubmitting}
-                className={`flex items-center gap-2 border border-[#E3E1DC] text-xs font-black text-slate-700 px-5 py-2.5 rounded-xl transition-colors ${
+                className={`flex items-center gap-2 flex-1 sm:flex-none justify-center whitespace-nowrap border border-[#E3E1DC] text-xs font-black text-slate-700 px-5 py-2.5 rounded-xl transition-colors ${
                   isSubmitting ? 'opacity-50 cursor-not-allowed' : 'hover:bg-slate-50 cursor-pointer'
                 }`}
               >
@@ -895,7 +925,7 @@ export default function AdmissionForm({ onSubmit, editingStudent, onCancel, isSu
               <button
                 onClick={handleSubmit}
                 disabled={isSubmitting}
-                className={`flex items-center gap-2 text-white text-xs font-black px-6 py-2.5 rounded-xl transition-colors shadow-sm ${
+                className={`flex items-center gap-2 flex-1 sm:flex-none justify-center whitespace-nowrap text-white text-xs font-black px-6 py-2.5 rounded-xl transition-colors shadow-sm ${
                   isSubmitting ? 'bg-[#c01919] opacity-70 cursor-not-allowed' : 'bg-[#E31C1C] hover:bg-[#c01919] cursor-pointer'
                 }`}
               >

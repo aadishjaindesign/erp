@@ -35,13 +35,8 @@ export default defineConfig({
             if (id.includes('lucide-react')) {
               return 'vendor-icons';
             }
-            if (id.includes('recharts') || id.includes('d3')) {
-              return 'vendor-charts';
-            }
-            if (id.includes('xlsx')) {
-              return 'vendor-xlsx';
-            }
-            return 'vendor-others';
+            // Everything else (recharts, xlsx, ...) is left to automatic splitting so heavy
+            // libraries load only with the lazy page that uses them, not on first open.
           }
         }
       }

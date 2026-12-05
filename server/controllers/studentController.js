@@ -29,7 +29,7 @@ const createStudent = asyncHandler(async (req, res) => {
     createdBy: creatorId,
     referenceId: newStudent._id,
     referenceType: 'Student',
-    actionUrl: `/fees/students`
+    actionUrl: `/fees-management?tab=student-profile&studentId=${newStudent._id}`
   });
 
   // Enqueue Welcome Email via BullMQ if student email exists

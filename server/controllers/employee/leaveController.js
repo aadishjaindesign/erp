@@ -34,7 +34,7 @@ exports.applyLeave = async (req, res, next) => {
       priority: 'HIGH',
       referenceId: leave._id,
       referenceType: 'Leave',
-      actionUrl: '/attendance'
+      actionUrl: `/attendance?tab=leaves&leaveId=${leave._id}`
     });
 
     return res.status(201).json({
@@ -140,7 +140,10 @@ exports.cancelLeave = async (req, res, next) => {
         title: 'Leave Application Cancelled',
         message: `${emp.name} ${emp.lastName} has cancelled their ${leave.leaveType} leave application (${new Date(leave.startDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} - ${new Date(leave.endDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}).`,
         type: 'INFO',
-        module: 'Attendance'
+        module: 'Attendance',
+        referenceId: leave._id,
+        referenceType: 'Leave',
+        actionUrl: `/attendance?tab=leaves&leaveId=${leave._id}`
       });
     } catch (notifErr) {
       console.warn('Failed to dispatch leave cancel notification:', notifErr.message);

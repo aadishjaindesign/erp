@@ -55,7 +55,7 @@ exports.registerEmployee = async (req, res, next) => {
       priority: 'HIGH',
       referenceId: employee._id,
       referenceType: 'Employee',
-      actionUrl: '/attendance'
+      actionUrl: '/attendance?tab=pending'
     });
 
     return res.status(201).json({

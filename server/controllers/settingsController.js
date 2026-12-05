@@ -69,7 +69,7 @@ const updateSettings = asyncHandler(async (req, res) => {
     createdBy: userId,
     referenceId: settings._id,
     referenceType: 'Settings',
-    actionUrl: '/fees/settings'
+    actionUrl: '/fees-management?tab=settings'
   });
 
   return sendSuccess(res, 'Settings updated successfully', settings, 200);
@@ -90,7 +90,7 @@ const resetSettings = asyncHandler(async (req, res) => {
     createdBy: userId,
     referenceId: settings._id,
     referenceType: 'Settings',
-    actionUrl: '/fees/settings'
+    actionUrl: '/fees-management?tab=settings'
   });
 
   return sendSuccess(res, 'Settings reset to original defaults', settings, 200);

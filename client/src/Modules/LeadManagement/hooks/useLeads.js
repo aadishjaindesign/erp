@@ -1,6 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { leadService } from '../services/leadService';
 
+// Most recent activity time of a lead (last update, else creation)
+export const getActivityTime = (l) => new Date(l?.updatedAt || l?.createdAt || l?.date || 0).getTime();
+
 export const useLeads = () => {
   const [leads, setLeads] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -47,7 +50,9 @@ export const useLeads = () => {
     try {
       const updated = await leadService.updateLeadStatus(leadId, status);
       setLeads((prev) =>
-        prev.map((l) => (l._id === leadId ? { ...l, status: updated.status } : l))
+        prev
+          .map((l) => (l._id === leadId ? { ...l, status: updated.status, updatedAt: updated.updatedAt || new Date().toISOString() } : l))
+          .sort((a, b) => getActivityTime(b) - getActivityTime(a))
       );
       return updated;
     } catch (err) {

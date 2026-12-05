@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useLocation } from 'react-router-dom';
+import { getNotificationLink, notifyNotificationsChanged, NOTIFICATIONS_CHANGED_EVENT } from '../../../utils/notificationLinks';
 import { 
   ArrowLeft, Check, X, ShieldAlert, Sparkles, UserCheck,
   Calendar, Users, Clock, Search, Plus, User, AlertCircle, Edit2, FileSpreadsheet, Trash2, Eye,
@@ -47,6 +48,7 @@ const compressImage = (base64Str, maxWidth = 150, maxHeight = 150) => {
 
 export default function Attendance() {
   const navigate = useNavigate();
+  const location = useLocation();
   
   // Dashboard Core Data
   const [pendingApprovals, setPendingApprovals] = useState([]);
@@ -59,6 +61,8 @@ export default function Attendance() {
   const [employeePage, setEmployeePage] = useState(1);
   const [leavePage, setLeavePage] = useState(1);
   const [selectedLeave, setSelectedLeave] = useState(null);
+  // Leave opened from a notification link (?tab=leaves&leaveId=...) — highlighted in the table
+  const [highlightLeaveId, setHighlightLeaveId] = useState(null);
   
   // UI States
   const [loading, setLoading] = useState(true);
@@ -217,14 +221,10 @@ export default function Attendance() {
         await feesApi.markNotificationRead(n._id);
       }
       setShowNotifications(false);
-      fetchAttendanceNotifications(true);
-      
-      // Auto-tab navigation based on notification type/message content
-      if (n.type === 'leave_request' || n.title.includes('Leave') || n.message.includes('leave')) {
-        setActiveTab('leaves');
-      } else if (n.title.includes('Approval') || n.title.includes('Registration') || n.message.includes('approve') || n.message.includes('register')) {
-        setActiveTab('pending');
-      }
+      notifyNotificationsChanged();
+
+      // Go to the exact place this alert refers to (e.g. Leaves tab with that leave opened)
+      navigate(getNotificationLink(n));
     } catch (err) {
       console.error('Error on notification click:', err);
     }
@@ -233,11 +233,65 @@ export default function Attendance() {
   const handleMarkAllRead = async () => {
     try {
       await feesApi.markAllNotificationsRead();
-      fetchAttendanceNotifications(true);
+      notifyNotificationsChanged();
     } catch (err) {
       console.error('Failed to mark all notifications read:', err);
     }
   };
+
+  // Deep links from notifications: /attendance?tab=leaves&leaveId=<id> or ?tab=pending
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const tab = params.get('tab');
+    const leaveId = params.get('leaveId');
+    if (!tab && !leaveId) return;
+
+    if (['pending', 'all_employees', 'leaves'].includes(tab)) {
+      setActiveTab(tab);
+    }
+
+    let cancelled = false;
+    const openTarget = async () => {
+      if (tab === 'pending') {
+        // Pull fresh registrations so a just-arrived request is visible
+        try {
+          const res = await adminAttendanceApi.getPendingApprovals({ fresh: true });
+          if (!cancelled && res?.success) setPendingApprovals(res.pending || []);
+        } catch { /* regular polling will retry */ }
+      }
+      if (leaveId) {
+        setHighlightLeaveId(leaveId);
+        try {
+          const res = await adminAttendanceApi.getAllLeaves({ fresh: true });
+          if (cancelled || !res?.success) return;
+          const leaves = res.leaves || [];
+          setLeaveRequests(leaves);
+          const target = leaves.find((l) => String(l._id) === String(leaveId));
+          if (target) setSelectedLeave(target);
+        } catch { /* regular polling will retry */ }
+      }
+      // Clean the URL so the same alert can be opened again later
+      if (!cancelled) navigate(location.pathname, { replace: true });
+    };
+    openTarget();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search]);
+
+  // Remove the row highlight after a few seconds
+  useEffect(() => {
+    if (!highlightLeaveId) return undefined;
+    const t = setTimeout(() => setHighlightLeaveId(null), 6000);
+    return () => clearTimeout(t);
+  }, [highlightLeaveId]);
+
+  // Refresh this page's bell when alerts are read elsewhere (navbar, global popup)
+  useEffect(() => {
+    const onChanged = () => fetchAttendanceNotifications(true);
+    window.addEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(NOTIFICATIONS_CHANGED_EVENT, onChanged);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     fetchData();
@@ -1818,7 +1872,7 @@ export default function Attendance() {
                             </tr>
                           ) : (
                             leaveRequests.map((item) => (
-                              <tr key={item._id} className="hover:bg-[#FAF9F6]/40 transition-colors">
+                              <tr key={item._id} className={`hover:bg-[#FAF9F6]/40 transition-colors ${String(item._id) === String(highlightLeaveId) ? 'bg-amber-50 ring-2 ring-amber-300 ring-inset' : ''}`}>
                                 <td className="py-3 flex items-center gap-2.5">
                                   {item.employee ? (
                                     <>

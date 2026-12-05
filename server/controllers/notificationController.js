@@ -1,6 +1,8 @@
 const Notification = require('../models/Notification');
 const { sendSuccess, sendError } = require('../utils/responseHelper');
 
+let lastRetentionCleanupAt = 0;
+
 /**
  * Notification Controller - Handles global notification center operations.
  * Enforces pagination, date filtering, module classification, and security checks.
@@ -18,11 +20,14 @@ const getNotifications = async (req, res) => {
       dateFilter 
     } = req.query;
 
-    // Async retention policy cleanup (7 days)
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    Notification.deleteMany({ createdAt: { $lt: sevenDaysAgo } }).catch(err => {
-      console.error('[Notification Retention Cleanup Error]', err.message);
-    });
+    // Async retention policy cleanup (7 days) — at most once per hour, not on every poll
+    if (Date.now() - lastRetentionCleanupAt > 60 * 60 * 1000) {
+      lastRetentionCleanupAt = Date.now();
+      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+      Notification.deleteMany({ createdAt: { $lt: sevenDaysAgo } }).catch(err => {
+        console.error('[Notification Retention Cleanup Error]', err.message);
+      });
+    }
 
     const mongoose = require('mongoose');
     const safeUserId = mongoose.Types.ObjectId.isValid(userId) ? userId : new mongoose.Types.ObjectId();
@@ -73,7 +78,8 @@ const getNotifications = async (req, res) => {
       Notification.find(queryFilter)
         .sort({ createdAt: -1 })
         .skip(skip)
-        .limit(limitNum),
+        .limit(limitNum)
+        .lean(),
       Notification.countDocuments(queryFilter)
     ]);
 

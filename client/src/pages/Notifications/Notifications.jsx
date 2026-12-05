@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { feesApi } from '../../api/feesApi';
+import { getNotificationLink, notifyNotificationsChanged } from '../../utils/notificationLinks';
 
 const Notifications = () => {
   const navigate = useNavigate();
@@ -84,6 +85,7 @@ const Notifications = () => {
   const handleMarkAllRead = async () => {
     try {
       await feesApi.markAllNotificationsRead();
+      notifyNotificationsChanged();
       showToast('All notifications marked as read');
       fetchNotifications();
     } catch (err) {
@@ -110,12 +112,9 @@ const Notifications = () => {
     try {
       if (!n.isRead) {
         await feesApi.markNotificationRead(n._id);
+        notifyNotificationsChanged();
       }
-      if (n.actionUrl) {
-        navigate(n.actionUrl);
-      } else {
-        fetchNotifications();
-      }
+      navigate(getNotificationLink(n));
     } catch (err) {
       console.error(err);
     }
