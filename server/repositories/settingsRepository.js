@@ -30,16 +30,19 @@ class SettingsRepository {
    * @param {Object} updateData - Target update key-values.
    */
   async update(updateData) {
-    let settings = await Settings.findOne({});
+    let settings = await Settings.findOne({}).select('+fee.modulePasswordHash');
     if (!settings) {
       settings = await this.findOrCreate();
     }
     
-    // Update fields
+    // Update fields (never allow overwriting modulePasswordHash via generic settings update)
     if (updateData.fee) {
+      const existingPasswordHash = settings.fee?.modulePasswordHash || '';
+      const { modulePasswordHash: _ignored, ...safeFeeData } = updateData.fee;
       settings.fee = {
-        ...settings.fee,
-        ...updateData.fee
+        ...settings.fee.toObject?.() || settings.fee,
+        ...safeFeeData,
+        modulePasswordHash: existingPasswordHash
       };
     }
     

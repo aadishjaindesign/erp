@@ -26,7 +26,8 @@ const SettingsSchema = new mongoose.Schema(
       defaultPaymentPlan: { type: String, default: 'INSTALLMENT' },
       receiptPrefix: { type: String, default: 'RCP' },
       invoicePrefix: { type: String, default: 'INV' },
-      studentPrefix: { type: String, default: 'STU' }
+      studentPrefix: { type: String, default: 'STU' },
+      modulePasswordHash: { type: String, default: '', select: false }
     },
     receipt: {
       receiptHeader: { type: String, default: 'Official Payment Receipt' },

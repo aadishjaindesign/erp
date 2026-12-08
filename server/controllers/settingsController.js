@@ -1,8 +1,20 @@
+const bcrypt = require('bcryptjs');
 const settingsRepository = require('../repositories/settingsRepository');
+const Settings = require('../models/Settings');
 const { sendSuccess } = require('../utils/responseHelper');
 const asyncHandler = require('../utils/asyncHandler');
 const { BadRequestError } = require('../utils/customErrors');
 const notificationService = require('../services/notificationService');
+
+const DEFAULT_FEES_MODULE_PASSWORD = process.env.FEES_MODULE_PASSWORD || '7976451466';
+
+const verifyFeesPasswordValue = async (inputPassword, storedHash) => {
+  if (!inputPassword) return false;
+  if (storedHash) {
+    return bcrypt.compare(String(inputPassword), storedHash);
+  }
+  return String(inputPassword) === DEFAULT_FEES_MODULE_PASSWORD;
+};
 
 /**
  * Settings Controller - Manages reads, modifications, and default configuration fallback logic.
@@ -96,8 +108,63 @@ const resetSettings = asyncHandler(async (req, res) => {
   return sendSuccess(res, 'Settings reset to original defaults', settings, 200);
 });
 
+const verifyFeesModulePassword = asyncHandler(async (req, res) => {
+  const { password } = req.body;
+  if (!password) {
+    return res.status(400).json({ success: false, message: 'Password is required.' });
+  }
+
+  let settings = await Settings.findOne({}).select('+fee.modulePasswordHash');
+  if (!settings) {
+    settings = await settingsRepository.findOrCreate();
+  }
+
+  const storedHash = settings?.fee?.modulePasswordHash || '';
+  const isValid = await verifyFeesPasswordValue(password, storedHash);
+
+  if (!isValid) {
+    return res.status(401).json({ success: false, message: 'Incorrect password. Access denied.' });
+  }
+
+  return sendSuccess(res, 'Fees module unlocked', { unlocked: true }, 200);
+});
+
+const changeFeesModulePassword = asyncHandler(async (req, res) => {
+  const { currentPassword, newPassword } = req.body;
+
+  if (!currentPassword || !newPassword) {
+    throw new BadRequestError('Current password and new password are required.');
+  }
+
+  if (String(newPassword).trim().length < 4) {
+    throw new BadRequestError('New password must be at least 4 characters long.');
+  }
+
+  let settings = await Settings.findOne({}).select('+fee.modulePasswordHash');
+  if (!settings) {
+    settings = await settingsRepository.findOrCreate();
+  }
+
+  const storedHash = settings?.fee?.modulePasswordHash || '';
+  const isValid = await verifyFeesPasswordValue(currentPassword, storedHash);
+
+  if (!isValid) {
+    return res.status(401).json({ success: false, message: 'Current password is incorrect.' });
+  }
+
+  const salt = await bcrypt.genSalt(10);
+  const hashed = await bcrypt.hash(String(newPassword), salt);
+
+  settings.fee.modulePasswordHash = hashed;
+  await settings.save();
+
+  return sendSuccess(res, 'Fees Management password updated successfully.', { updated: true }, 200);
+});
+
 module.exports = {
   getSettings,
   updateSettings,
-  resetSettings
+  resetSettings,
+  verifyFeesModulePassword,
+  changeFeesModulePassword
 };

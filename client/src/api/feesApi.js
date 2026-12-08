@@ -243,6 +243,16 @@ export const feesApi = {
     return response.data;
   },
 
+  verifyFeesPassword: async (password) => {
+    const response = await axiosInstance.post('/settings/fees-password/verify', { password });
+    return response.data;
+  },
+
+  changeFeesPassword: async (currentPassword, newPassword) => {
+    const response = await axiosInstance.put('/settings/fees-password', { currentPassword, newPassword });
+    return response.data;
+  },
+
   // --- Notifications Center Module ---
   getNotifications: async (params = {}) => {
     const response = await axiosInstance.get('/notifications', { params });
