@@ -6,6 +6,7 @@ import Card from '../../components/Card';
 import { DynamicIcon } from '../../components/Sidebar';
 import { COLORS } from '../../constants/Colors';
 import { PERMISSIONS } from '../../constants/Permissions';
+import { feesApi } from '../../api/feesApi';
 
 const Modules = () => {
   const { user } = useAuth();
@@ -16,6 +17,7 @@ const Modules = () => {
   const [passwordInput, setPasswordInput] = useState('');
   const [pendingRoute, setPendingRoute] = useState('');
   const [passwordError, setPasswordError] = useState('');
+  const [verifyingPassword, setVerifyingPassword] = useState(false);
 
   const handleModuleClick = (mod) => {
     if (mod.code === PERMISSIONS.ACCESS_FEES) {
@@ -28,13 +30,23 @@ const Modules = () => {
     }
   };
 
-  const handlePasswordSubmit = (e) => {
+  const handlePasswordSubmit = async (e) => {
     e.preventDefault();
-    if (passwordInput === '7976451466') {
-      setShowPasswordModal(false);
-      navigate(pendingRoute);
-    } else {
-      setPasswordError('Incorrect password. Access denied.');
+    if (!passwordInput.trim() || verifyingPassword) return;
+    setVerifyingPassword(true);
+    setPasswordError('');
+    try {
+      const res = await feesApi.verifyFeesPassword(passwordInput);
+      if (res?.success) {
+        setShowPasswordModal(false);
+        navigate(pendingRoute);
+      } else {
+        setPasswordError(res?.message || 'Incorrect password. Access denied.');
+      }
+    } catch (err) {
+      setPasswordError(err.response?.data?.message || 'Incorrect password. Access denied.');
+    } finally {
+      setVerifyingPassword(false);
     }
   };
 
@@ -230,9 +242,10 @@ const Modules = () => {
                   
                   <button
                     type="submit"
-                    className="w-full bg-[#E31C1C] hover:bg-[#b81414] text-white rounded-xl text-sm font-bold py-3 cursor-pointer shadow-md shadow-brand-red/20 border-0 transition-all flex items-center justify-center gap-2 active:scale-95 outline-none"
+                    disabled={verifyingPassword || !passwordInput.trim()}
+                    className="w-full bg-[#E31C1C] hover:bg-[#b81414] disabled:opacity-60 text-white rounded-xl text-sm font-bold py-3 cursor-pointer shadow-md shadow-brand-red/20 border-0 transition-all flex items-center justify-center gap-2 active:scale-95 outline-none"
                   >
-                    Unlock Module
+                    {verifyingPassword ? 'Verifying...' : 'Unlock Module'}
                   </button>
                 </div>
               </form>

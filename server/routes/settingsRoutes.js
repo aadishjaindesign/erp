@@ -3,7 +3,9 @@ const router = express.Router();
 const {
   getSettings,
   updateSettings,
-  resetSettings
+  resetSettings,
+  verifyFeesModulePassword,
+  changeFeesModulePassword
 } = require('../controllers/settingsController');
 const { protect } = require('../middleware/authMiddleware');
 const { authorize } = require('../middleware/permissionMiddleware');
@@ -15,5 +17,7 @@ router.use(authorize('access_fees'));
 router.get('/', getSettings);
 router.put('/', updateSettings);
 router.post('/reset', resetSettings);
+router.post('/fees-password/verify', verifyFeesModulePassword);
+router.put('/fees-password', changeFeesModulePassword);
 
 module.exports = router;
